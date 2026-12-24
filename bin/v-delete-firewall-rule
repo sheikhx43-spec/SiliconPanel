@@ -1,0 +1,81 @@
+#!/bin/bash
+# bin/v-delete-firewall-rule
+# SiliconPanel
+# Modified by MD MAINUL HASAN / Silicon Empire Ltd on 24/12/2026 (GPLv3)
+# Derived from upstream Hestia Control Panel / VestaCP (original upstream copyright notices preserved)
+# info: delete firewall rule
+# options: RULE
+#
+# example: v-delete-firewall-rule SSH_BLOCK
+#
+# This function deletes firewall rule.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+rule=$1
+
+# Includes
+# shellcheck source=/etc/siliconpanel/siliconpanel.conf
+source /etc/siliconpanel/siliconpanel.conf
+# shellcheck source=/usr/local/siliconpanel/func/main.sh
+source $HESTIA/func/main.sh
+# load config file
+source_conf "$HESTIA/conf/siliconpanel.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '1' "$#" 'RULE'
+is_format_valid 'rule'
+is_system_enabled "$FIREWALL_SYSTEM" 'FIREWALL_SYSTEM'
+is_object_valid '../../../data/firewall/rules' 'RULE' "$rule"
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# Deleting rule
+sed -i "/RULE='$rule' /d" $HESTIA/data/firewall/rules.conf
+
+# Reorder firewall rules
+rulesf="$HESTIA/data/firewall/rules.conf"
+
+if [[ ! -f "$rulesf" ]]; then
+	echo "Error: $rulesf not found" >&2
+	exit 1
+fi
+
+if [[ ! -s "$rulesf" ]]; then
+	# Empty file, nothing to reorder
+	exit 0
+fi
+
+rules_tmp="$(mktemp "${rulesf}.XXXXXX")"
+trap 'rm -f "$rules_tmp"' EXIT
+
+# Sort by rule number (field 2, quote-delimited) and renumber sequentially
+sort -n -k 2 -t \' "$rulesf" \
+	| awk -v q="'" '{ n++; sub("RULE=" q "[0-9]+" q, "RULE=" q n q); print }' \
+		> "$rules_tmp"
+
+mv "$rules_tmp" "$rulesf"
+
+# Updating system firewall
+$BIN/v-update-firewall
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Logging
+$BIN/v-log-action "system" "Info" "Firewall" "Removed firewall rule (ID: $rule)."
+log_event "$OK" "$ARGUMENTS"
+
+exit

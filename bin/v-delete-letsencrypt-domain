@@ -1,0 +1,104 @@
+#!/bin/bash
+# bin/v-delete-letsencrypt-domain
+# SiliconPanel
+# Modified by MD MAINUL HASAN / Silicon Empire Ltd on 24/12/2026 (GPLv3)
+# Derived from upstream Hestia Control Panel / VestaCP (original upstream copyright notices preserved)
+# info: deleting letsencrypt ssl certificate for domain
+# options: USER DOMAIN [RESTART] [MAIL]
+#
+# example: v-delete-letsencrypt-domain admin acme.com yes
+#
+# This function turns off letsencrypt SSL support for a domain.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+user=$1
+domain=$2
+restart=$3
+mail=$4
+
+# Includes
+# shellcheck source=/etc/siliconpanel/siliconpanel.conf
+source /etc/siliconpanel/siliconpanel.conf
+# shellcheck source=/usr/local/siliconpanel/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/siliconpanel/func/domain.sh
+source $HESTIA/func/domain.sh
+# load config file
+source_conf "$HESTIA/conf/siliconpanel.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '2' "$#" 'USER DOMAIN [RESTART] [MAIL]'
+is_format_valid 'user' 'domain' 'restart'
+is_system_enabled "$WEB_SYSTEM" 'WEB_SYSTEM'
+is_system_enabled "$WEB_SSL" 'SSL_SUPPORT'
+is_object_valid 'user' 'USER' "$user"
+if [ -z "$mail" ]; then
+	is_object_valid 'web' 'DOMAIN' "$domain"
+	is_object_unsuspended 'web' 'DOMAIN' "$domain"
+	is_object_value_exist 'web' 'DOMAIN' "$domain" '$LETSENCRYPT'
+else
+	is_object_valid 'mail' 'DOMAIN' "$domain"
+	is_object_unsuspended 'mail' 'DOMAIN' "$domain"
+	is_object_value_exist 'mail' 'DOMAIN' "$domain" '$LETSENCRYPT'
+fi
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# Delete DNS CAA record
+if [ -n "$DNS_SYSTEM" ]; then
+	dns_domain=$($BIN/v-list-dns-domains "$user" | grep "$domain" | cut -d' ' -f1)
+	caa_record=$($BIN/v-list-dns-records "$user" "$domain" | grep -i "letsencrypt" | cut -d' ' -f1)
+
+	if [ "$dns_domain" = "$domain" ]; then
+		if [ -n "$caa_record" ]; then
+			if [ -z "$mail" ]; then
+				mail_exists=$(is_object_value_exist 'mail' 'DOMAIN' "$domain" '$LETSENCRYPT')
+				if [ "$mail_exists" != '' ]; then
+					$BIN/v-delete-dns-record "$user" "$domain" "$caa_record"
+				fi
+			else
+				web_exists=$(is_object_value_exist 'web' 'DOMAIN' "$domain" '$LETSENCRYPT')
+				if [ "$web_exists" != '' ]; then
+					$BIN/v-delete-dns-record "$user" "$domain" "$caa_record"
+				fi
+			fi
+		fi
+	fi
+fi
+
+# Delete SSL
+if [ -z "$mail" ]; then
+	object_type='web'
+	$BIN/v-delete-web-domain-ssl "$user" "$domain" "$restart" > /dev/null 2>&1
+else
+	object_type='mail'
+	$BIN/v-delete-mail-domain-ssl "$user" "$domain" "$restart" > /dev/null 2>&1
+fi
+result=$?
+
+if [ "$result" -eq "$E_NOTEXIST" ]; then
+	# SSL is already disabled, only the Let's Encrypt flag is left to reset
+	update_object_value "$object_type" 'DOMAIN' "$domain" '$LETSENCRYPT' 'no'
+else
+	check_result "$result" "SSL delete failed" > /dev/null
+fi
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Logging
+log_event "$OK" "$ARGUMENTS"
+exit

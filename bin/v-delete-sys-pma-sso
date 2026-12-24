@@ -1,0 +1,84 @@
+#!/bin/bash
+# bin/v-delete-sys-pma-sso
+# SiliconPanel
+# Modified by MD MAINUL HASAN / Silicon Empire Ltd on 24/12/2026 (GPLv3)
+# Derived from upstream Hestia Control Panel / VestaCP (original upstream copyright notices preserved)
+# info: disables support for single sign on PHPMYADMIN
+# options: [mode]
+#
+# example: v-delete-sys-pma-sso
+#
+# Disables support for SSO to phpMyAdmin
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+MODE=$1
+
+# Includes
+# shellcheck source=/etc/siliconpanel/siliconpanel.conf
+source /etc/siliconpanel/siliconpanel.conf
+# shellcheck source=/usr/local/siliconpanel/func/main.sh
+source $HESTIA/func/main.sh
+# load config file
+source_conf "$HESTIA/conf/siliconpanel.conf"
+
+PMA_INSTALL="/usr/share/phpmyadmin"
+PMA_CONFIG="/etc/phpmyadmin"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+if [ "x$(id -u)" != 'x0' ]; then
+	echo "Error: Script can be run executed only by root"
+	exit 10
+fi
+
+if [ ! -e "$PMA_INSTALL/hestia-sso.php" ]; then
+	echo 'Error:  PMA Single Sign On already disabled'
+	exit 1
+fi
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# API_KEY is written double-quoted: define("API_KEY", "<key>");
+apikey=$(grep -Po 'define\("API_KEY", "\K[^"]*' /usr/share/phpmyadmin/hestia-sso.php)
+
+if [ -n "$apikey" ]; then
+	if [ -z "$(echo "$apikey" | grep ":")" ]; then
+		$BIN/v-revoke-api-key "$apikey"
+	else
+		$BIN/v-delete-access-key "$(echo "$apikey" | cut -d ":" -f1)"
+	fi
+fi
+
+#remove new files
+rm /usr/share/phpmyadmin/hestia-sso.php
+rm /etc/phpmyadmin/hestia-sso.inc.php
+
+#revert config
+sed -i -z "s|[[:blank:]]*if (isset(\$cfg\['Servers'\]\[\$i\])) {[[:space:]]*include ('$PMA_CONFIG/hestia-sso.inc.php');[[:space:]]*\$i++;[[:space:]]*}|\t\$i++;|" "$PMA_CONFIG/config.inc.php"
+
+# disable key
+$BIN/v-change-sys-config-value 'PHPMYADMIN_KEY' ""
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+if [ "$MODE" != "quiet" ]; then
+	echo "PMA Hestia-SSO plugin has been successfully removed/disabled"
+fi
+
+# Logging
+$BIN/v-log-action "system" "Info" "Plugins" "phpMyAdmin Single Sign-On (SSO) disabled."
+log_event "$OK" "$ARGUMENTS"
+
+exit

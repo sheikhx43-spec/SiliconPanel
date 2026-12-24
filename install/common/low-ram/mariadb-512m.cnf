@@ -1,0 +1,62 @@
+# Silicon Panel — Ultra-Low-RAM MariaDB Configuration (512MB RAM VPS Profile)
+# Powered by Silicon Empire Ltd · Authored by Md Mainul Hasan · GPLv3
+#
+# Target memory footprint: ~90–125 MB RSS while preserving full InnoDB ACID durability.
+# Deploy to /etc/mysql/mariadb.conf.d/90-siliconpanel-lowram.cnf
+
+[client]
+port                    = 3306
+socket                  = /run/mysqld/mysqld.sock
+default-character-set   = utf8mb4
+
+[mysqld]
+user                    = mysql
+bind-address            = 127.0.0.1
+port                    = 3306
+socket                  = /run/mysqld/mysqld.sock
+pid-file                = /run/mysqld/mysqld.pid
+character-set-server    = utf8mb4
+collation-server        = utf8mb4_unicode_520_ci
+local_infile            = 0
+symbolic-links          = 0
+skip-name-resolve       = 1
+skip-external-locking
+
+# Disable Performance Schema (~45-65 MB immediate RAM savings)
+performance_schema      = OFF
+
+# InnoDB memory tuning (ACID durability preserved: flush_log_at_trx_commit = 1)
+innodb_buffer_pool_size         = 64M
+innodb_buffer_pool_instances    = 1
+innodb_log_file_size            = 16M
+innodb_log_buffer_size          = 4M
+innodb_flush_log_at_trx_commit  = 1
+innodb_flush_method             = O_DIRECT
+innodb_file_per_table           = 1
+innodb_open_files               = 128
+
+# Lean connection, table, and per-thread caches
+max_connections         = 30
+max_user_connections    = 20
+thread_cache_size       = 4
+thread_stack            = 192K
+table_open_cache        = 128
+table_definition_cache  = 128
+open_files_limit        = 1024
+
+# Lean sort/temp buffers & disabled legacy query cache
+key_buffer_size         = 4M
+max_allowed_packet      = 16M
+tmp_table_size          = 8M
+max_heap_table_size     = 8M
+sort_buffer_size        = 256K
+read_buffer_size        = 128K
+read_rnd_buffer_size    = 256K
+join_buffer_size        = 128K
+query_cache_type        = 0
+query_cache_size        = 0
+
+# Timeouts & slow query guardrails
+wait_timeout            = 60
+interactive_timeout     = 120
+long_query_time         = 5

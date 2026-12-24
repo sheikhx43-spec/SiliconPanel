@@ -1,0 +1,6 @@
+# Modified by Silicon Empire Ltd (https://siliconpanel.com) — Author: Md Mainul Hasan (2026, GPLv3)
+# Derived from upstream Hestia Control Panel / VestaCP (original upstream copyright notices preserved)
+Defaults:root !requiretty
+
+# sudo is limited to hestia scripts
+hestiaweb   ALL=NOPASSWD:/usr/local/siliconpanel/bin/*

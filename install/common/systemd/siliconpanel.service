@@ -1,0 +1,59 @@
+# Silicon Panel — Hardened Low-RAM Systemd Service Unit
+# Powered by Silicon Empire Ltd · Authored by Md Mainul Hasan · GPLv3
+#
+# Target: 512MB–1GB RAM VPS instances
+# Runs the Node.js API + Vue frontend under an unprivileged `siliconpanel` user
+# behind the TLS Nginx reverse proxy (/install/common/nginx/siliconpanel-proxy.conf).
+
+[Unit]
+Description=Silicon Panel Control Center Daemon
+Documentation=https://siliconpanel.com/docs
+After=network-online.target mariadb.service nginx.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=siliconpanel
+Group=siliconpanel
+WorkingDirectory=/opt/siliconpanel
+
+# Persistent secrets and runtime settings (chmod 0600, owned by siliconpanel:siliconpanel)
+# Must define SILICON_SESSION_SECRET (minimum 32 random characters).
+EnvironmentFile=/etc/siliconpanel/panel.env
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=3000
+Environment=NODE_OPTIONS=--max-old-space-size=128
+
+ExecStart=/usr/bin/node /opt/siliconpanel/server.ts
+Restart=on-failure
+RestartSec=3
+
+# Low-RAM VPS resource caps & OOM survival priority
+OOMScoreAdjust=-500
+MemoryHigh=160M
+MemoryMax=192M
+TasksMax=64
+LimitNOFILE=4096
+
+# Filesystem & kernel sandboxing
+# Note: NoNewPrivileges is left false so the allowlisted sudoers rules in
+# /etc/sudoers.d/siliconpanel can execute /usr/local/siliconpanel/bin/sp-* scripts.
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictRealtime=true
+RestrictNamespaces=true
+LockPersonality=true
+UMask=0027
+ReadWritePaths=/opt/siliconpanel/data /var/log/siliconpanel
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=siliconpanel
+
+[Install]
+WantedBy=multi-user.target

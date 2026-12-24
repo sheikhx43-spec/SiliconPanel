@@ -1,0 +1,143 @@
+#!/bin/bash
+# bin/v-list-dns-domains
+# SiliconPanel
+# Modified by MD MAINUL HASAN / Silicon Empire Ltd on 24/12/2026 (GPLv3)
+# Derived from upstream Hestia Control Panel / VestaCP (original upstream copyright notices preserved)
+# info: list dns domains
+# options: USER [FORMAT]
+#
+# example: v-list-dns-domains admin
+#
+# This function for obtaining all DNS domains of a user.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+user=$1
+format=${2-shell}
+
+# Includes
+# shellcheck source=/etc/siliconpanel/siliconpanel.conf
+source /etc/siliconpanel/siliconpanel.conf
+# shellcheck source=/usr/local/siliconpanel/func/main.sh
+source $HESTIA/func/main.sh
+# load config file
+source_conf "$HESTIA/conf/siliconpanel.conf"
+
+# JSON list function
+json_list() {
+	"$HESTIA_PHP" -- \
+		"$USER_DATA/dns.conf" \
+		"$HESTIA/func/object-parser.php" \
+		"$HESTIA_RESERVED_CONF_KEYS" \
+		"$HESTIA_OBJECT_KEY_EXCEPTIONS" << 'EOPHP'
+<?php
+
+declare(strict_types=1);
+
+[
+    $script,
+    $file,
+    $parser,
+    $reservedString,
+    $exceptionsString,
+] = $argv;
+
+require $parser;
+
+$records = parseObjectKvFile(
+    $file,
+    parseObjectKvList($reservedString),
+    parseObjectKvList($exceptionsString)
+);
+
+$output = [];
+
+foreach ($records as $record) {
+    $domain = $record['DOMAIN']
+        ?? objectParserFail('Missing DOMAIN in: ' . $file);
+
+    $output[$domain] = [
+        'IP' => $record['IP'] ?? '',
+        'IP6' => $record['IP6'] ?? '',
+        'TPL' => $record['TPL'] ?? '',
+        'TTL' => $record['TTL'] ?? '',
+        'EXP' => $record['EXP'] ?? '',
+        'SOA' => $record['SOA'] ?? '',
+        'SERIAL' => $record['SERIAL'] ?? '',
+        'DNSSEC' => $record['DNSSEC'] ?? '',
+        'SRC' => $record['SRC'] ?? '',
+        'RECORDS' => $record['RECORDS'] ?? '',
+        'SUSPENDED' => $record['SUSPENDED'] ?? '',
+        'TIME' => $record['TIME'] ?? '',
+        'DATE' => $record['DATE'] ?? '',
+    ];
+}
+
+echo objectParserEncodeJson($output);
+EOPHP
+
+	check_result "$?" \
+		"Invalid object format in file: $USER_DATA/dns.conf" \
+		"$E_INVALID"
+}
+
+# SHELL list function
+shell_list() {
+	IFS=$'\n'
+	echo "DOMAIN   IP   TPL   TTL   DNSSEC   REC   SPND   DATE"
+	echo "------   --   ---   ---   ------   ---   ----   ----"
+	while read str; do
+		parse_object_kv_list "$str"
+		echo "$DOMAIN $IP $TPL $TTL $DNSSEC $RECORDS $SUSPENDED $DATE"
+	done < <(cat $USER_DATA/dns.conf)
+}
+
+# PLAIN list function
+plain_list() {
+	IFS=$'\n'
+	while read str; do
+		parse_object_kv_list "$str"
+		echo -ne "$DOMAIN\t$IP\t$TPL\t$TTL\t$EXP\t$SOA\t$DNSSEC\t$SERIAL\t"
+		echo -e "$SRC\t$RECORDS\t$SUSPENDED\t$TIME\t$DATE"
+	done < <(cat $USER_DATA/dns.conf)
+}
+
+# CSV list function
+csv_list() {
+	IFS=$'\n'
+	echo "DOMAIN,IP,TPL,TTL,EXP,SOA,SERIAL,SRC,DNSSEC,RECORDS,SUSPENDED,TIME,DATE"
+	while read str; do
+		parse_object_kv_list "$str"
+		echo -n "$DOMAIN,$IP,$TPL,$TTL,$EXP,$SOA,$SERIAL,"
+		echo "$SRC,$DNSSEC,$RECORDS,$SUSPENDED,$TIME,$DATE"
+	done < <(cat $USER_DATA/dns.conf)
+}
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '1' "$#" 'USER [FORMAT]'
+is_format_valid 'user'
+is_object_valid 'user' 'USER' "$user"
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# Listing data
+case $format in
+	json) json_list ;;
+	plain) plain_list ;;
+	csv) csv_list ;;
+	shell) shell_list | column -t ;;
+esac
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+exit

@@ -1,0 +1,129 @@
+#!/bin/bash
+# bin/v-change-sys-db-alias
+# SiliconPanel
+# Modified by MD MAINUL HASAN / Silicon Empire Ltd on 24/12/2026 (GPLv3)
+# Derived from upstream Hestia Control Panel / VestaCP (original upstream copyright notices preserved)
+# info: change phpmyadmin/phppgadmin alias url
+# options: TYPE ALIAS
+#
+# example: v-change-sys-db-alias pma phpmyadmin
+#          # Sets phpMyAdmin alias to phpmyadmin
+#
+# example: v-change-sys-db-alias pga phppgadmin
+#          # Sets phpPgAdmin alias to phppgadmin
+#
+# This function changes the database editor url in
+# apache2 or nginx configuration.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+type=$1
+alias=$2
+
+# Includes
+# shellcheck source=/etc/siliconpanel/siliconpanel.conf
+source /etc/siliconpanel/siliconpanel.conf
+# shellcheck source=/usr/local/siliconpanel/func/main.sh
+source $HESTIA/func/main.sh
+# load config file
+source_conf "$HESTIA/conf/siliconpanel.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '2' "$#" 'type alias'
+
+is_common_format_valid "$alias" "Alias"
+
+# Check that the alias is not empty
+if [[ -z "$alias" ]]; then
+	check_result "$E_ARGS" "Alias cannot be empty"
+fi
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# Detect common allowed entries for phpMyAdmin
+if [ "$type" = "pma" ] || [ "$type" = "PMA" ] || [ "$type" = "phpmyadmin" ]; then
+	# Set database editor friendly name
+	db_editor="phpMyAdmin"
+	# Set new alias value
+	$BIN/v-change-sys-config-value 'DB_PMA_ALIAS' "$alias"
+
+	# phpMyAdmin runs in the shared www PHP-FPM pool. With an nginx proxy in front it is
+	# served by nginx only; without nginx it stays on Apache2 so it keeps working (the
+	# isolation is weaker, but /usr/share/phpmyadmin is outside every user's docroot).
+	if [ "$WEB_SYSTEM" = "apache2" ] && [ "$PROXY_SYSTEM" != "nginx" ]; then
+		cp -f $HESTIA_INSTALL_DIR/pma/apache.conf /etc/apache2/conf.d/phpmyadmin.inc
+		sed -i "s|%pma_alias%|$alias|g" /etc/apache2/conf.d/phpmyadmin.inc
+
+		# Restart services
+		$BIN/v-restart-service apache2
+	elif [ -e "/etc/apache2/conf.d/phpmyadmin.inc" ]; then
+		rm -f /etc/apache2/conf.d/phpmyadmin.inc
+
+		# Restart services
+		$BIN/v-restart-service apache2
+	fi
+
+	if [ -e "/etc/nginx/conf.d/phpmyadmin.inc" ]; then
+		rm -f /etc/nginx/conf.d/phpmyadmin.inc
+		cp -f $HESTIA_INSTALL_DIR/nginx/phpmyadmin.inc /etc/nginx/conf.d/phpmyadmin.inc
+		sed -i "s|%pma_alias%|$alias|g" /etc/nginx/conf.d/phpmyadmin.inc
+
+		# Restart services
+		$BIN/v-restart-service nginx
+	fi
+fi
+
+# Detect common allowed entries for phpPgAdmin
+if [ "$type" = "pga" ] || [ "$type" = "PGA" ] || [ "$type" = "phppgadmin" ]; then
+	# Set database editor friendly name
+	db_editor="phpPgAdmin"
+
+	# Set new alias value
+	$BIN/v-change-sys-config-value 'DB_PGA_ALIAS' "$alias"
+
+	# phpPgAdmin runs in the shared www PHP-FPM pool. With an nginx proxy in front it is
+	# served by nginx only; without nginx it stays on Apache2 so it keeps working (the
+	# isolation is weaker, but /usr/share/phppgadmin is outside every user's docroot).
+	if [ "$WEB_SYSTEM" = "apache2" ] && [ "$PROXY_SYSTEM" != "nginx" ]; then
+		cp -f $HESTIA_INSTALL_DIR/pga/phppgadmin.conf /etc/apache2/conf.d/phppgadmin.inc
+		sed -i "s|%pga_alias%|$alias|g" /etc/apache2/conf.d/phppgadmin.inc
+
+		# Restart services
+		$BIN/v-restart-service apache2
+	elif [ -e "/etc/apache2/conf.d/phppgadmin.inc" ]; then
+		rm -f /etc/apache2/conf.d/phppgadmin.inc
+
+		# Restart services
+		$BIN/v-restart-service apache2
+	fi
+
+	if [ -e "/etc/nginx/conf.d/phppgadmin.inc" ]; then
+		rm -f /etc/nginx/conf.d/phppgadmin.inc
+		cp -f $HESTIA_INSTALL_DIR/nginx/phppgadmin.inc /etc/nginx/conf.d/phppgadmin.inc
+		sed -i "s|%pga_alias%|$alias|g" /etc/nginx/conf.d/phppgadmin.inc
+
+		# Restart services
+		$BIN/v-restart-service nginx
+	fi
+fi
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Logging
+$BIN/v-log-action "system" "Info" "System" "System access alias changed (Tool: $db_editor, Alias: $alias)."
+log_event "$OK" "$ARGUMENTS"
+
+exit

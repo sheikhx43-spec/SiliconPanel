@@ -1,0 +1,121 @@
+# .gitignore
+# SiliconPanel
+# Created by MD MAINUL HASAN on 24/12/2026.
+# Copyright (c) 2026 Silicon Empire Ltd. All rights reserved.
+
+# Environment & Local Secrets
+.env
+.env.*
+!.env.example
+panel.env
+*.secret
+
+# TLS Certificates & Private Keys
+*.pem
+*.key
+*.crt
+*.cer
+*.csr
+*.p12
+*.pfx
+*.jks
+ssl/
+
+# Runtime Data, SQLite Databases & Backups
+data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.sqlite-shm
+*.sqlite-wal
+*.spb.gz
+backups/
+
+# Build Artifacts & Caches
+dist/
+build/
+out/
+release/
+coverage/
+**/.vitepress/dist/
+**/.vitepress/cache/
+web/css/themes/
+web/js/dist/
+.cache/
+.turbo/
+.parcel-cache/
+.phpunit.result.cache
+
+# Dependencies & Package Caches
+**/node_modules/
+vendor/
+test/vendor/
+web/inc/vendor/
+web/src/vendor/
+composer.phar
+.npm/
+.pnpm-store/
+.yarn/cache/
+.bun/
+
+# Packages, Archives & Large Binaries
+*.tar
+*.tar.gz
+*.tgz
+*.zip
+*.gzip
+*.gz
+*.bz2
+*.xz
+*.7z
+*.deb
+*.rpm
+*.iso
+*.img
+
+# Logs & Diagnostics
+*.log
+logs/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.pid
+*.seed
+*.pid.lock
+
+# Temporary Screenshots, Browser Automation & Local Tooling
+.ai*/
+.playwright-cli/
+playwright-report/
+test-results/
+tmp/
+temp/
+Screenshot_*.png
+Silicon_panel_dashboard_*.png
+final-*.png
+r*-*.png
+p*-*.png
+rel-*.png
+debug-*.png
+media_*.png
+
+# Editors & IDE Metadata
+.vs/
+.nova/
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+nbproject/
+
+# OS Generated Files
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+Thumbs.db
+Desktop.ini

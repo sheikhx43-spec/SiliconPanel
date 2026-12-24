@@ -1,0 +1,58 @@
+#!/bin/bash
+# bin/v-list-fs-directory
+# SiliconPanel
+# Modified by MD MAINUL HASAN / Silicon Empire Ltd on 24/12/2026 (GPLv3)
+# Derived from upstream Hestia Control Panel / VestaCP (original upstream copyright notices preserved)
+# info: list directory
+# options: USER DIRECTORY
+#
+# example: v-list-fs-directory /home/admin/web
+#
+# This function lists directory on the file system
+
+user=$1
+path=$2
+
+# Includes
+# shellcheck source=/etc/siliconpanel/siliconpanel.conf
+source /etc/siliconpanel/siliconpanel.conf
+# shellcheck source=/usr/local/siliconpanel/func/main.sh
+source $HESTIA/func/main.sh
+# load config file
+source_conf "$HESTIA/conf/siliconpanel.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '1' "$#" 'USER [DIRECTORY]'
+is_format_valid 'user'
+is_object_valid 'user' 'USER' "$user"
+
+# user_exec runs from /: use absolute paths
+absolute_path path "$path"
+
+# Checking user homedir
+homedir=$(grep "^$user:" /etc/passwd | cut -f 6 -d :)
+if [ -z $homedir ]; then
+	echo "Error: user home directory doesn't exist"
+	exit 12
+fi
+
+# Checking path
+if [ ! -z "$path" ]; then
+	rpath=$(readlink -f "$path")
+	if [ -z "$(echo $rpath | grep $homedir)" ]; then
+		echo "Error: invalid path $path"
+		exit 2
+	fi
+else
+	path=$homedir
+fi
+
+# Listing directory
+user_exec find "$path" -maxdepth 1 \
+	-printf "%y|%m|%TY-%Tm-%Td|%TH:%TM|%u|%g|%s|%P\n" 2> /dev/null
+
+# Exiting
+exit $?

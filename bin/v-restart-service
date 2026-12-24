@@ -1,0 +1,122 @@
+#!/bin/bash
+# bin/v-restart-service
+# SiliconPanel
+# Modified by MD MAINUL HASAN / Silicon Empire Ltd on 24/12/2026 (GPLv3)
+# Derived from upstream Hestia Control Panel / VestaCP (original upstream copyright notices preserved)
+# info: restart service
+# options: SERVICE [RESTART]
+#
+# example: v-restart-service apache2
+#
+# This function restarts system service.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+service=$1
+restart=$2
+
+# Includes
+# shellcheck source=/etc/siliconpanel/siliconpanel.conf
+source /etc/siliconpanel/siliconpanel.conf
+# shellcheck source=/usr/local/siliconpanel/func/main.sh
+source $HESTIA/func/main.sh
+source_conf "$HESTIA/conf/siliconpanel.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '1' "$#" 'SERVICE [RESTART]'
+is_format_valid 'service' 'restart'
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+log="/dev/null"
+if [ "$DEBUG_MODE" = "true" ]; then
+
+	log="/var/log/siliconpanel/debug.log"
+fi
+
+# Multi-instance service restart request handling
+if [ "$service" = "php-fpm" ]; then
+	service_list=''
+	# Get installed php versions
+	php_versions=$($BIN/v-list-sys-php plain)
+	# Substitute php-fpm service name formats
+	for version in $php_versions; do
+		service_list="${service_list} php${version}-fpm"
+	done
+else
+	service_list="$service"
+fi
+
+for service in $service_list; do
+	if [ "$service" = "iptables" ]; then
+		# Run the restart rules for iptables firewall
+		$BIN/v-stop-firewall
+		$BIN/v-update-firewall
+	elif [ "$restart" = "ssl" ] && [ "$service" = "nginx" ]; then
+		service $service upgrade >> $log 2>&1
+	elif [ -z "$restart" -o "$restart" = "no" ] && [ \
+		"$service" = "nginx" -o \
+		"$service" = "apache2" -o \
+		"$service" = "exim4" -o \
+		"$service" = "dovecot" -o \
+		"$service" = "bind9" -o \
+		"$service" = "named" -o \
+		"$service" = "php5.6-fpm" -o \
+		"$service" = "php7.0-fpm" -o \
+		"$service" = "php7.1-fpm" -o \
+		"$service" = "php7.2-fpm" -o \
+		"$service" = "php7.3-fpm" -o \
+		"$service" = "php7.4-fpm" -o \
+		"$service" = "php8.0-fpm" -o \
+		"$service" = "php8.1-fpm" -o \
+		"$service" = "php8.2-fpm" -o \
+		"$service" = "php8.3-fpm" -o \
+		"$service" = "php8.4-fpm" -o \
+		"$service" = "php8.5-fpm" -o \
+		"$service" = "php8.6-fpm" -o \
+		"$service" = "proftpd" -o \
+		"$service" = "ssh" -o \
+		"$service" = "fail2ban" ]; then
+		systemctl reload-or-restart "$service" >> $log 2>&1
+	else
+		systemctl reset-failed "$service" >> $log 2>&1
+		systemctl restart "$service" >> $log 2>&1
+	fi
+
+	# Check the result of the service restart and report whether it failed.
+	if [ $? -ne 0 ]; then
+		if [ -d /run/systemd/system ]; then
+			# systemd is the init system (the host was booted with systemd):
+			# a non-zero exit is an authoritative failure.
+			check_result "$E_RESTART" "ERROR: Restart of $service failed."
+			$BIN/v-log-action "system" "Error" "System" "Service failed to restart (Name: $service)."
+		else
+			# No systemd as PID 1 (e.g. running inside a container): systemctl
+			# cannot reliably manage or report on services, so a non-zero exit
+			# here is not authoritative and the service is frequently running
+			# regardless. Warn and continue instead of aborting the calling
+			# operation (e.g. v-add-web-domain). Behaviour on a normally-booted
+			# systemd host is unchanged.
+			$BIN/v-log-action "system" "Warning" "System" "Could not confirm restart of $service; init system does not report service status. Continuing."
+		fi
+	else
+		$BIN/v-log-action "system" "Info" "System" "Service restarted (Name: $service)."
+	fi
+done
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Logging
+log_event "$OK" "$ARGUMENTS"
+
+exit

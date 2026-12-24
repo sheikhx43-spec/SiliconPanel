@@ -1,0 +1,6 @@
+#!/bin/sh
+# Modified by Silicon Empire Ltd (https://siliconpanel.com) — Author: Md Mainul Hasan (2026, GPLv3)
+# Derived from upstream Hestia Control Panel / VestaCP (original upstream copyright notices preserved)
+
+# Changes made by HestiaCP due to https://github.com/sheikhx43-spec/SiliconPanel/issues/3289
+/usr/local/siliconpanel/bin/v-update-sys-queue webstats

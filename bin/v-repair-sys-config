@@ -1,0 +1,38 @@
+#!/bin/bash
+# Modified by Silicon Empire Ltd (https://siliconpanel.com) — Author: Md Mainul Hasan (2026, GPLv3)
+# Derived from upstream Hestia Control Panel / VestaCP (original upstream copyright notices preserved)
+# info: Restore system configuration
+# options: [SYSTEM]
+#
+# example: v-repair-sys-config
+#
+# This function repairs or restores the system configuration file.
+
+mode=$1
+
+# Includes
+# shellcheck source=/etc/siliconpanel/siliconpanel.conf
+source /etc/siliconpanel/siliconpanel.conf
+# shellcheck source=/usr/local/siliconpanel/func/main.sh
+source $HESTIA/func/main.sh
+
+#----------------------------------------------------------#
+#                        Action                            #
+#----------------------------------------------------------#
+
+if [ "$mode" = "restore" ]; then
+	syshealth_restore_system_config
+fi
+
+if [ "$mode" = "repair" ]; then
+	# load config file
+	source_conf "$HESTIA/conf/siliconpanel.conf"
+	syshealth_repair_system_config
+fi
+
+#----------------------------------------------------------#
+#                        Hestia                            #
+#----------------------------------------------------------#
+
+$BIN/v-log-action "system" "Info" "System" "Executed $mode operation on system configuration."
+log_event "$OK" "$ARGUMENTS"

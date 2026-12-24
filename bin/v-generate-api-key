@@ -1,0 +1,58 @@
+#!/bin/bash
+# Modified by Silicon Empire Ltd (https://siliconpanel.com) — Author: Md Mainul Hasan (2026, GPLv3)
+# Derived from upstream Hestia Control Panel / VestaCP (original upstream copyright notices preserved)
+# info: generate api key
+# options: NONE
+#
+# example: v-generate-api-key
+#
+# This function creates a key file in $HESTIA/data/keys/
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Includes
+# shellcheck source=/etc/siliconpanel/siliconpanel.conf
+source /etc/siliconpanel/siliconpanel.conf
+# shellcheck source=/usr/local/siliconpanel/func/main.sh
+source $HESTIA/func/main.sh
+# load config file
+source_conf "$HESTIA/conf/siliconpanel.conf"
+
+keygen() {
+	tr < /dev/urandom -dc _A-Z-a-z-0-9 | head -c 32
+	echo
+}
+HASH=$(keygen)
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+if [ ! -d "$HESTIA/data/keys/" ]; then
+	mkdir -p $HESTIA/data/keys/
+	chown hestiaweb:root $HESTIA/data/keys/
+	chmod 750 $HESTIA/data/keys/
+fi
+
+if [[ -e "$HESTIA/data/keys/$HASH" ]]; then
+	while [[ -e "$HESTIA/data/keys/$HASH" ]]; do
+		HASH=$(keygen)
+	done
+fi
+
+touch $HESTIA/data/keys/$HASH
+echo "$HASH"
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Logging
+$BIN/v-log-action "system" "Warning" "System" "New system API key generated (Key: ${HASH})."
+
+exit

@@ -1,0 +1,129 @@
+#!/bin/bash
+# bin/v-add-web-domain-backend
+# SiliconPanel
+# Modified by MD MAINUL HASAN / Silicon Empire Ltd on 24/12/2026 (GPLv3)
+# Derived from upstream Hestia Control Panel / VestaCP (original upstream copyright notices preserved)
+# info: add web domain backend
+# options: USER DOMAIN [TEMPLATE] [RESTART]
+#
+# example: v-add-web-domain-backend admin example.com default yes
+#
+# This function is used to add the web backend configuration.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+user=$1
+domain=$2
+template=${3-default}
+restart=$4
+
+# Includes
+# shellcheck source=/etc/siliconpanel/siliconpanel.conf
+source /etc/siliconpanel/siliconpanel.conf
+# shellcheck source=/usr/local/siliconpanel/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/siliconpanel/func/domain.sh
+source $HESTIA/func/domain.sh
+# shellcheck source=/usr/local/siliconpanel/conf/siliconpanel.conf
+source $HESTIA/conf/siliconpanel.conf
+# load config file
+source_conf "$HESTIA/conf/siliconpanel.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '2' "$#" 'USER DOMAIN [TEMPLATE] [RESTART]'
+is_format_valid 'user' 'domain' 'restart'
+is_system_enabled "$WEB_BACKEND" 'WEB_BACKEND'
+is_object_valid 'user' 'USER' "$user"
+is_backend_template_valid "$template"
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# Defining pool directory
+prepare_web_backend
+get_domain_values 'web'
+
+if [[ -n "$BACKEND" && "$BACKEND" != "$template" ]]; then
+	check_result "$E_EXISTS" "Pool already exists"
+fi
+
+# Allocating backend port
+backend_port=9000
+ports=$(grep -v '^;' $pool/* 2> /dev/null | grep listen | grep -o :[0-9].*)
+ports=$(echo "$ports" | sed "s/://" | sort -n)
+for port in $ports; do
+	if [ "$backend_port" -eq "$port" ]; then
+		backend_port=$((backend_port + 1))
+	fi
+done
+
+# Adding backend config
+cat $WEBTPL/$WEB_BACKEND/$template.tpl \
+	| sed -e "s|%backend_port%|$backend_port|" \
+		-e "s|%user%|$user|g" \
+		-e "s|%domain%|$domain|g" \
+		-e "s|%backend%|$backend_type|g" \
+		-e "s|%backend_version%|$backend_version|g" > $pool/$backend_type.conf
+
+# Set correct document root path
+if [ -n "$CUSTOM_DOCROOT" ]; then
+	docroot="$CUSTOM_DOCROOT"
+	if [ -n "$CUSTOM_PHPROOT" ]; then
+		docroot="$CUSTOM_PHPROOT"
+	fi
+	# Templates append "/..." or ":" after the path, so drop a trailing slash
+	docroot="${docroot%/}"
+	sed -i "s|/home\/$user\/web\/$domain\/public_html|$docroot|g" $pool/$backend_type.conf
+	if [[ "$CUSTOM_DOCROOT" =~ ^"$HOMEDIR/$user/web/"([^/]+)(/|$) ]] && [ "${BASH_REMATCH[1]}" != "$domain" ]; then
+		custom_domain="${BASH_REMATCH[1]}"
+		sed -i "s|/home\/$user\/web\/$domain\/private|/home/$user/web/$custom_domain/private:/home/$user/web/$domain/private|g" $pool/$backend_type.conf
+	fi
+else
+	docroot="$HOMEDIR/$user/web/$domain/public_html/"
+fi
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Restart php interpreter
+$BIN/v-restart-web-backend "$restart" "$backend_version"
+check_result $? "PHP restart failed" > /dev/null
+
+# php-fpm's systemd unit reloads via `ExecReload=kill -USR2 $MAINPID`, a
+# fire-and-forget signal: systemctl reports the reload as done as soon as the
+# signal is sent, not once php-fpm has actually re-parsed pool configs and
+# bound this pool's listener. Wait for the listener (unix socket or TCP port)
+# to actually come up before returning, so callers that immediately hit the
+# new backend don't race a reload that is still in flight.
+if [ "$restart" != "no" ] && [ "$restart" != "scheduled" ] && [ "$SCHEDULED_RESTART" != "yes" ]; then
+	listen_target=$(grep -oP '^listen\s*=\s*\K.*' "$pool/$backend_type.conf" 2> /dev/null)
+	if [[ "$listen_target" == /* ]]; then
+		for _ in $(seq 1 50); do
+			[ -S "$listen_target" ] && break
+			sleep 0.1
+		done
+	elif [[ "$listen_target" == *:* ]]; then
+		listen_port="${listen_target##*:}"
+		for _ in $(seq 1 50); do
+			ss -tln 2> /dev/null | grep -q ":${listen_port}\b" && break
+			sleep 0.1
+		done
+	fi
+fi
+
+# Logging
+$BIN/v-log-action "$user" "Info" "Web" "Web domain configuration applied (Domain: $domain, Backend: $WEB_BACKEND)."
+log_event "$OK" "$ARGUMENTS"
+
+exit

@@ -1,0 +1,156 @@
+#!/bin/bash
+# bin/v-list-mail-accounts
+# SiliconPanel
+# Modified by MD MAINUL HASAN / Silicon Empire Ltd on 24/12/2026 (GPLv3)
+# Derived from upstream Hestia Control Panel / VestaCP (original upstream copyright notices preserved)
+# info: list mail domain accounts
+# options: USER DOMAIN [FORMAT]
+#
+# example: v-list-mail-accounts admin acme.com
+#
+# This function of obtaining the list of all user domains.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+user=$1
+domain=$2
+format=${3-shell}
+
+# Includes
+# shellcheck source=/etc/siliconpanel/siliconpanel.conf
+source /etc/siliconpanel/siliconpanel.conf
+# shellcheck source=/usr/local/siliconpanel/func/main.sh
+source $HESTIA/func/main.sh
+# load config file
+source_conf "$HESTIA/conf/siliconpanel.conf"
+
+# JSON list function
+json_list() {
+	"$HESTIA_PHP" -- \
+		"$USER_DATA/mail/$domain.conf" \
+		"$HESTIA/func/object-parser.php" \
+		"$HESTIA_RESERVED_CONF_KEYS" \
+		"$HESTIA_OBJECT_KEY_EXCEPTIONS" << 'EOPHP'
+<?php
+
+declare(strict_types=1);
+
+[
+    $script,
+    $file,
+    $parser,
+    $reservedString,
+    $exceptionsString,
+] = $argv;
+
+require $parser;
+
+$records = parseObjectKvFile(
+    $file,
+    parseObjectKvList($reservedString),
+    parseObjectKvList($exceptionsString)
+);
+
+$output = [];
+
+foreach ($records as $record) {
+    $account = $record['ACCOUNT']
+        ?? objectParserFail('Missing ACCOUNT in: ' . $file);
+
+    $output[$account] = [
+        'ALIAS' => $record['ALIAS'] ?? '',
+        'FWD' => $record['FWD'] ?? '',
+        'FWD_ONLY' => $record['FWD_ONLY'] ?? '',
+        'AUTOREPLY' => $record['AUTOREPLY'] ?? '',
+        'QUOTA' => $record['QUOTA'] ?? '',
+        'U_DISK' => $record['U_DISK'] ?? '',
+        'SUSPENDED' => $record['SUSPENDED'] ?? '',
+        'TIME' => $record['TIME'] ?? '',
+        'DATE' => $record['DATE'] ?? '',
+    ];
+}
+
+echo objectParserEncodeJson($output);
+EOPHP
+
+	check_result "$?" \
+		"Invalid object format in file: $USER_DATA/mail/$domain.conf" \
+		"$E_INVALID"
+}
+
+# SHELL list function
+shell_list() {
+	IFS=$'\n'
+	echo "ACCOUNT   ALIAS   FWD   DISK  DATE"
+	echo "-------   -----   ---   ----  ----"
+	while read str; do
+		parse_object_kv_list "$str"
+		if [ -z "$ALIAS" ]; then
+			ALIAS='no'
+		else
+			if [ "${#ALIAS}" -gt 12 ]; then
+				ALIAS="${ALIAS:0:12}..."
+			fi
+		fi
+		if [ -z "$FWD" ]; then
+			FWD='no'
+		else
+			if [ "${#FWD}" -gt 20 ]; then
+				FWD="${FWD:0:20}..."
+			fi
+		fi
+		echo "$ACCOUNT $ALIAS $FWD $U_DISK $DATE"
+	done < <(cat $USER_DATA/mail/$domain.conf)
+}
+
+# PLAIN list function
+plain_list() {
+	IFS=$'\n'
+	while read str; do
+		parse_object_kv_list "$str"
+		echo -ne "$ACCOUNT\t$ALIAS\t$FWD\t$FWD_ONLY\t$AUTOREPLY\t"
+		echo -e "$QUOTA\t$U_DISK\t$SUSPENDED\t$TIME\t$DATE"
+	done < <(cat $USER_DATA/mail/$domain.conf)
+}
+
+# CSV list function
+csv_list() {
+	IFS=$'\n'
+	echo -n "ACCOUNT,ALIAS,FWD,FWD_ONLY,AUTOREPLY,QUOTA,U_DISK,"
+	echo "SUSPENDED,TIME,DATE"
+	while read str; do
+		parse_object_kv_list "$str"
+		echo -n "$ACCOUNT,\"$ALIAS\",\"$FWD\",$FWD_ONLY,$AUTOREPLY,"
+		echo "$QUOTA,$U_DISK,$SUSPENDED,$TIME,$DATE"
+	done < <(cat $USER_DATA/mail/$domain.conf)
+}
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '2' "$#" 'USER DOMAIN [FORMAT]'
+is_format_valid 'user' 'domain'
+is_object_valid 'user' 'USER' "$user"
+is_object_valid 'mail' 'DOMAIN' "$domain"
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# Listing data
+case $format in
+	json) json_list ;;
+	plain) plain_list ;;
+	csv) csv_list ;;
+	shell) shell_list | column -t ;;
+esac
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+exit

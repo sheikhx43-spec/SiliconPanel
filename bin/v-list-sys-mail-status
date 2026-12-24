@@ -1,0 +1,61 @@
+#!/bin/bash
+# bin/v-list-sys-mail-status
+# SiliconPanel
+# Modified by MD MAINUL HASAN / Silicon Empire Ltd on 24/12/2026 (GPLv3)
+# Derived from upstream Hestia Control Panel / VestaCP (original upstream copyright notices preserved)
+# info: list mail status
+# options:
+#
+# example: v-list-sys-mail-status
+#
+# This function lists mail server status
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+#format=${1-shell}
+
+# Includes
+# shellcheck source=/etc/siliconpanel/siliconpanel.conf
+source /etc/siliconpanel/siliconpanel.conf
+# shellcheck source=/usr/local/siliconpanel/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/siliconpanel/conf/siliconpanel.conf
+source $HESTIA/conf/siliconpanel.conf
+# load config file
+source_conf "$HESTIA/conf/siliconpanel.conf"
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# Checking mail system
+if [ -z "$MAIL_SYSTEM" ]; then
+	exit
+fi
+
+# Displaying exim queue status
+echo "Exim queue status"
+exim -bp
+echo -en "\n---------------------------------------------"
+echo -en "---------------------------------------------\n\n"
+
+# Displaying exim stats
+if [ -e "/var/log/exim4/mainlog" ]; then
+	eximstats /var/log/exim4/mainlog 2> /dev/null
+else
+	eximstats /var/log/exim/main.log 2> /dev/null
+fi
+
+if [ $? -ne 0 ]; then
+	echo "[Exim4] No valid log lines read"
+	exit 0
+fi
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+exit 0

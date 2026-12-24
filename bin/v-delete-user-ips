@@ -1,0 +1,75 @@
+#!/bin/bash
+# bin/v-delete-user-ips
+# SiliconPanel
+# Modified by MD MAINUL HASAN / Silicon Empire Ltd on 24/12/2026 (GPLv3)
+# Derived from upstream Hestia Control Panel / VestaCP (original upstream copyright notices preserved)
+# info: delete user ips
+# options: USER
+#
+# example: v-delete-user-ips admin
+#
+# This function deletes all user's ip addresses.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+user=$1
+
+# Includes
+# shellcheck source=/etc/siliconpanel/siliconpanel.conf
+source /etc/siliconpanel/siliconpanel.conf
+# shellcheck source=/usr/local/siliconpanel/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/siliconpanel/func/ip.sh
+source $HESTIA/func/ip.sh
+# load config file
+source_conf "$HESTIA/conf/siliconpanel.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '1' "$#" 'USER'
+is_format_valid 'user'
+is_object_valid 'user' 'USER' "$user"
+if [ "$user" = "$ROOT_USER" ]; then
+	exit
+fi
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# Parsing user ips
+# Use grep -l (list matching filenames) rather than -H | cut -d: — IPv6
+# addresses contain colons themselves, which broke the old cut-based parsing.
+ip_list=$(grep -l "OWNER='$user'" $HESTIA/data/ips/* 2> /dev/null)
+
+for ip in $ip_list; do
+	ip=$(basename "$ip")
+
+	# Checking webdomains and users
+	is_ip_key_empty '$U_WEB_DOMAINS'
+	is_ip_key_empty '$U_SYS_USERS'
+
+	# Assig ip to main account
+	update_ip_value '$OWNER' "$ROOT_USER"
+	update_ip_value '$STATUS' 'dedicated'
+	increase_user_value "$ROOT_USER" '$IP_OWNED'
+	increase_user_value "$ROOT_USER" '$IP_AVAIL'
+	$BIN/v-log-action "system" "Info" "System" "Removed IP address from user (IP: $ip, User: $user)."
+done
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Logging
+log_event "$OK" "$ARGUMENTS"
+
+exit

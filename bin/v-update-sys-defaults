@@ -1,0 +1,46 @@
+#!/bin/bash
+# Modified by Silicon Empire Ltd (https://siliconpanel.com) — Author: Md Mainul Hasan (2026, GPLv3)
+# Derived from upstream Hestia Control Panel / VestaCP (original upstream copyright notices preserved)
+# info: update default key database
+# options: [SYSTEM]
+#
+# example: v-update-sys-defaults
+# example: v-update-sys-defaults user
+#
+# This function updates the known key/value pair database
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+system=$1
+
+# Includes
+# shellcheck source=/etc/siliconpanel/siliconpanel.conf
+source /etc/siliconpanel/siliconpanel.conf
+# shellcheck source=/usr/local/siliconpanel/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/siliconpanel/func/syshealth.sh
+source $HESTIA/func/syshealth.sh
+# load config file
+source_conf "$HESTIA/conf/siliconpanel.conf"
+
+#----------------------------------------------------------#
+#                        Action                            #
+#----------------------------------------------------------#
+
+if [ -n "$system" ]; then
+	syshealth_update_${system}_config_format
+else
+	syshealth_update_web_config_format
+	syshealth_update_mail_config_format
+	syshealth_update_dns_config_format
+	syshealth_update_db_config_format
+	syshealth_update_user_config_format
+fi
+
+#----------------------------------------------------------#
+#                        Hestia                            #
+#----------------------------------------------------------#
+
+log_event "$OK" "$ARGUMENTS"

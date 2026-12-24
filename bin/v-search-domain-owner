@@ -1,0 +1,66 @@
+#!/bin/bash
+# bin/v-search-domain-owner
+# SiliconPanel
+# Modified by MD MAINUL HASAN / Silicon Empire Ltd on 24/12/2026 (GPLv3)
+# Derived from upstream Hestia Control Panel / VestaCP (original upstream copyright notices preserved)
+# info: search domain owner
+# options: DOMAIN [TYPE]
+#
+# example: v-search-domain-owner acme.com
+#
+# This function that allows to find user objects.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+domain=$1
+type=${2-any}
+
+# Includes
+# shellcheck source=/etc/siliconpanel/siliconpanel.conf
+source /etc/siliconpanel/siliconpanel.conf
+# shellcheck source=/usr/local/siliconpanel/func/main.sh
+source $HESTIA/func/main.sh
+# load config file
+source_conf "$HESTIA/conf/siliconpanel.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '1' "$#" 'DOMAIN [TYPE]'
+
+is_format_valid 'domain'
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# Define conf
+case $type in
+	web) conf="$HESTIA/data/users/*/web.conf" ;;
+	dns) conf="$HESTIA/data/users/*/dns.conf" ;;
+	mail) conf="$HESTIA/data/users/*/mail.conf" ;;
+	*) conf="$HESTIA/data/users/*/*.conf" ;;
+esac
+
+owner=$(grep -HF "DOMAIN='$domain'" $conf | head -n 1 | cut -f7 -d '/')
+if [ -z "$owner" ]; then
+	exit "$E_NOTEXIST"
+fi
+
+echo "$owner"
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Logging
+#log_event "$OK" "$ARGUMENTS"
+
+exit

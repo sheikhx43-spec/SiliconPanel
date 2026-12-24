@@ -1,0 +1,160 @@
+#!/bin/bash
+# bin/v-add-user-composer
+# SiliconPanel
+# Modified by MD MAINUL HASAN / Silicon Empire Ltd on 24/12/2026 (GPLv3)
+# Derived from upstream Hestia Control Panel / VestaCP (original upstream copyright notices preserved)
+# info: add composer (php dependency manager) for a user
+# options: USER
+#
+# example: v-add-user-composer user [version]
+#
+# This function adds support for composer (php dependency manager)
+# Homepage: <https://getcomposer.org/>
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+user=$1
+version=${2-2}
+update=$3
+
+if [ -z "$HESTIA" ]; then
+	HESTIA="/usr/local/siliconpanel"
+fi
+
+# Includes
+# shellcheck source=/etc/siliconpanel/siliconpanel.conf
+source /etc/siliconpanel/siliconpanel.conf
+# shellcheck source=/usr/local/siliconpanel/func/main.sh
+source $HESTIA/func/main.sh
+# load config file
+source_conf "$HESTIA/conf/siliconpanel.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '1' "$#" 'USER [VERSION] [UPDATE]'
+is_format_valid 'user'
+is_number_format_valid "$version" "version"
+is_object_valid 'user' 'USER' "$user"
+is_object_unsuspended 'user' 'USER' "$user"
+
+[ -z "$HOMEDIR" ] && check_result "$E_NOTEXIST" "Hestia environment vars not present"
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+COMPOSER_DIR="$HOMEDIR/$user/.composer"
+COMPOSER_BIN="$COMPOSER_DIR/composer"
+ALIASES_FILE="$HOMEDIR/$user/.bash_aliases"
+
+if [ -f "$COMPOSER_BIN" ]; then
+	if [[ "${update,,}" = "yes" ]]; then
+		COMPOSER_HOME="$HOMEDIR/$user/.config/composer" user_exec "$COMPOSER_BIN" --quiet self-update
+		exit
+	fi
+	echo "Composer already available"
+	exit
+fi
+
+[ -z "$(readlink -m "$COMPOSER_DIR" | egrep "^$HOMEDIR/$user/")" ] && check_result "$E_FORBIDEN" "Path outside of user homedir (Composer dir)"
+[ -z "$(readlink -m "$COMPOSER_BIN" | egrep "^$HOMEDIR/$user/")" ] && check_result "$E_FORBIDEN" "Path outside of user homedir (Composer bin)"
+[ -z "$(readlink -m "$HOMEDIR/$user/.config/" | egrep "^$HOMEDIR/$user/")" ] && check_result "$E_FORBIDEN" "Path outside of user homedir (.conf)"
+
+# Try to create the directory as user
+if ! user_exec mkdir -p "$COMPOSER_DIR" > /dev/null 2>&1; then
+	# Create now as root fallback for root-owned homedirs (nologin)
+	if ! { (
+		mkdir -p "$COMPOSER_DIR"
+		chown -h "$user:$user" -- "$COMPOSER_DIR"
+	); }; then
+		check_result "$E_DISK" "Unable to create Composer directory"
+	fi
+fi
+if ! user_exec mkdir -p "$HOMEDIR/$user/.config" > /dev/null 2>&1; then
+	# Create now as root fallback for root-owned homedirs (nologin)
+	if ! { (
+		mkdir -p "$HOMEDIR/$user/.config"
+		chown -h "$user:$user" -- "$HOMEDIR/$user/.config"
+	); }; then
+		check_result "$E_DISK" "Unable to create .config directory"
+	fi
+fi
+
+if [ -L "$ALIASES_FILE" ] || { [ -e "$ALIASES_FILE" ] && [ ! -f "$ALIASES_FILE" ]; }; then
+	check_result "$E_FORBIDEN" "Aliases file is not a regular file"
+fi
+
+# Create .bash_aliases if it does not exist yet (same approach as v-change-user-php-cli),
+# and remove any previous "alias composer=" line before appending a new one, so running
+# this script again does not pile up duplicate aliases.
+if [ ! -f "$ALIASES_FILE" ]; then
+	if ! user_exec touch -- "$ALIASES_FILE" > /dev/null 2>&1; then
+		# Root fallback for root-owned homedirs (nologin). noclobber uses O_EXCL,
+		# so a symlink planted at this path is never followed.
+		if ! { (
+			set -C
+			: > "$ALIASES_FILE"
+		) && chown -h "$user:$user" -- "$ALIASES_FILE"; }; then
+			check_result "$E_DISK" "Unable to create .bash_aliases"
+		fi
+	fi
+fi
+# Older versions created .bash_aliases as root:root; hand it back to the user so it
+# can be updated via user_exec. Only plain, non-hardlinked files are touched and
+# chown -h never follows a symlink swapped in after the check.
+if [ -f "$ALIASES_FILE" ] && [ ! -L "$ALIASES_FILE" ] \
+	&& [ "$(stat -c %u -- "$ALIASES_FILE")" != "$(id -u "$user")" ]; then
+	if [ "$(stat -c %h -- "$ALIASES_FILE")" -ne 1 ]; then
+		check_result "$E_FORBIDEN" "Aliases file has multiple hard links"
+	fi
+	chown -h "$user:$user" -- "$ALIASES_FILE"
+	check_result $? "Unable to fix ownership of .bash_aliases"
+fi
+aliases="$(user_exec grep -v '^alias composer=' -- "$ALIASES_FILE")"
+if [ $? -gt 1 ]; then
+	check_result "$E_DISK" "Unable to read .bash_aliases"
+fi
+if ! {
+	[ -n "$aliases" ] && printf '%s\n' "$aliases"
+	printf '%s\n' "alias composer='php /home/$user/.composer/composer'"
+} | user_exec tee -- "$ALIASES_FILE" > /dev/null; then
+	check_result "$E_DISK" "Unable to write Composer alias"
+fi
+
+COMPOSER_SETUP_FILE=$(mktemp)
+check_result $? "Create temp file"
+chown $user: "$COMPOSER_SETUP_FILE"
+
+signature="$(curl --silent --show-error https://composer.github.io/installer.sig)"
+check_result $? "Download signature"
+
+user_exec wget --tries=3 --timeout=15 --read-timeout=15 --waitretry=3 --no-dns-cache https://getcomposer.org/installer --quiet -O "$COMPOSER_SETUP_FILE"
+check_result $? "Download composer installer"
+
+if [[ "$signature" != $(sha384sum "$COMPOSER_SETUP_FILE" | cut -f 1 -d " ") ]]; then
+	rm -f "$COMPOSER_SETUP_FILE"
+	check_result "$E_INVALID" "Composer signature does not match"
+fi
+
+COMPOSER_HOME="$HOMEDIR/$user/.config/composer" user_exec /usr/bin/php "$COMPOSER_SETUP_FILE" --quiet "--$version" --install-dir="$COMPOSER_DIR" --filename=composer
+check_result $? "Composer install failed"
+
+[ -f "$COMPOSER_SETUP_FILE" ] && rm -f "$COMPOSER_SETUP_FILE"
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Logging
+$BIN/v-log-action "$user" "Info" "Plugins" "Composer support enabled."
+log_event "$OK" "$ARGUMENTS"
+
+exit

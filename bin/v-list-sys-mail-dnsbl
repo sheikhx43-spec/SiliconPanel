@@ -1,0 +1,94 @@
+#!/bin/bash
+# bin/v-list-sys-mail-dnsbl
+# SiliconPanel
+# Modified by MD MAINUL HASAN / Silicon Empire Ltd on 24/12/2026 (GPLv3)
+# Derived from upstream Hestia Control Panel / VestaCP (original upstream copyright notices preserved)
+# info: list dnsbl config parameters
+# options: [FORMAT]
+#
+# example: v-list-sys-mail-dnsbl
+#
+# This function lists the active DNSBL servers used by Exim.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+format=${1-shell}
+
+# Includes
+# shellcheck source=/etc/siliconpanel/siliconpanel.conf
+source /etc/siliconpanel/siliconpanel.conf
+# shellcheck source=/usr/local/siliconpanel/func/main.sh
+source $HESTIA/func/main.sh
+# load config file
+source_conf "$HESTIA/conf/siliconpanel.conf"
+
+# JSON list function
+json_list() {
+	echo '{'
+	local i=1
+	local total
+	total=$(wc -l < "$config_path")
+	while read -r line; do
+		[ -z "$line" ] && continue
+		echo -n '    "'$line'": {
+        "HOST": "'$line'"
+    }'
+		if [ "$i" -lt "$total" ]; then
+			echo ','
+		else
+			echo ''
+		fi
+		((i++))
+	done < "$config_path"
+	echo '}'
+}
+
+# SHELL list function
+shell_list() {
+	echo "HOST"
+	echo "----"
+	cat "$config_path"
+}
+
+# PLAIN list function
+plain_list() {
+	cat "$config_path"
+}
+
+# CSV list function
+csv_list() {
+	echo "HOST"
+	cat "$config_path"
+}
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# Defining config path
+if [ -f "$HESTIA/conf/dnsbl.conf" ]; then
+	config_path="$HESTIA/conf/dnsbl.conf"
+else
+	config_path="/etc/exim4/dnsbl.conf"
+fi
+
+if [ ! -f "$config_path" ]; then
+	exit
+fi
+
+# Listing data
+case $format in
+	json) json_list ;;
+	plain) plain_list ;;
+	csv) csv_list ;;
+	shell) shell_list ;;
+esac
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+exit

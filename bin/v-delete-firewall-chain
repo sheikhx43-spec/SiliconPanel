@@ -1,0 +1,90 @@
+#!/bin/bash
+# bin/v-delete-firewall-chain
+# SiliconPanel
+# Modified by MD MAINUL HASAN / Silicon Empire Ltd on 24/12/2026 (GPLv3)
+# Derived from upstream Hestia Control Panel / VestaCP (original upstream copyright notices preserved)
+# info: delete firewall chain
+# options: CHAIN
+#
+# example: v-delete-firewall-chain WEB
+#
+# This function adds new rule to system firewall
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+chain=$(echo "$1" | tr '[:lower:]' '[:upper:]')
+
+iptables='/sbin/iptables'
+ip6tables='/sbin/ip6tables'
+# Includes
+# shellcheck source=/etc/siliconpanel/siliconpanel.conf
+source /etc/siliconpanel/siliconpanel.conf
+# shellcheck source=/usr/local/siliconpanel/func/main.sh
+source "$HESTIA/func/main.sh"
+# shellcheck source=/usr/local/siliconpanel/func/firewall.sh
+source "$HESTIA/func/firewall.sh"
+# load config file
+source_conf "$HESTIA/conf/siliconpanel.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '1' "$#" 'CHAIN'
+is_format_valid 'chain'
+is_system_enabled "$FIREWALL_SYSTEM" 'FIREWALL_SYSTEM'
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# Self heal iptables links
+heal_iptables_links
+
+# Deleting chain
+chains="$HESTIA/data/firewall/chains.conf"
+banlist="$HESTIA/data/firewall/banlist.conf"
+chain_param=""
+[ -f "$chains" ] && chain_param=$(grep "CHAIN='$chain'" "$chains")
+if [ -n "$chain_param" ]; then
+	parse_object_kv_list "$chain_param"
+	sed -i "/CHAIN='$chain'/d" "$chains"
+	# banlist.conf only exists after the first ban
+	[ -f "$banlist" ] && sed -i "/CHAIN='$chain'/d" "$banlist"
+	if [[ "$PORT" =~ ,|-|: ]]; then
+		port_str="-m multiport --dports $PORT"
+	else
+		port_str="--dport $PORT"
+	fi
+	$iptables -D INPUT -p $PROTOCOL \
+		$port_str -j fail2ban-$CHAIN 2> /dev/null
+	if [ -x "$ip6tables" ]; then
+		$ip6tables -D INPUT -p $PROTOCOL $port_str -j fail2ban-$CHAIN 2> /dev/null
+	fi
+fi
+
+# Deleting iptables chain
+$iptables -F fail2ban-$CHAIN 2> /dev/null
+$iptables -X fail2ban-$CHAIN 2> /dev/null
+if [ -x "$ip6tables" ]; then
+	$ip6tables -F fail2ban-$CHAIN 2> /dev/null
+	$ip6tables -X fail2ban-$CHAIN 2> /dev/null
+fi
+
+# Changing permissions
+[ -f "$chains" ] && chmod 660 "$chains"
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Logging
+log_event "$OK" "$ARGUMENTS"
+
+exit

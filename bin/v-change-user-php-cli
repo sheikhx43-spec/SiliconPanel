@@ -1,0 +1,112 @@
+#!/bin/bash
+# bin/v-change-user-php-cli
+# SiliconPanel
+# Modified by MD MAINUL HASAN / Silicon Empire Ltd on 24/12/2026 (GPLv3)
+# Derived from upstream Hestia Control Panel / VestaCP (original upstream copyright notices preserved)
+# info: add php  version alias to .bash_aliases
+# options: USER VERSION
+#
+# example: v-change-user-php-cli user 7.4
+#
+# add line to .bash_aliases to set default php command line
+# version when multi-php is enabled.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+user=$1
+version=$2
+
+# Includes
+# shellcheck source=/etc/siliconpanel/siliconpanel.conf
+source /etc/siliconpanel/siliconpanel.conf
+# shellcheck source=/usr/local/siliconpanel/func/main.sh
+source $HESTIA/func/main.sh
+# load config file
+source_conf "$HESTIA/conf/siliconpanel.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '2' "$#" 'USER PHPVERSION'
+is_format_valid 'user'
+is_object_valid 'user' 'USER' "$user"
+is_object_unsuspended 'user' 'USER' "$user"
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+# Reading user values
+source $USER_DATA/user.conf
+
+versions=$($BIN/v-list-sys-php plain)
+ALIASES_FILE="$HOMEDIR/$user/.bash_aliases"
+support=0
+for v in $versions; do
+	if [ "$v" == "$version" ]; then
+		support=1
+	fi
+done
+
+if [ "$support" = 0 ]; then
+	echo "Version is currently not supported or does not exist..."
+	exit 2
+fi
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+if [ -L "$ALIASES_FILE" ] || { [ -e "$ALIASES_FILE" ] && [ ! -f "$ALIASES_FILE" ]; }; then
+	check_result "$E_FORBIDEN" "Aliases file is not a regular file"
+fi
+
+# Create .bash_aliases if it does not exist yet (same approach as v-add-user-composer),
+# and remove any previous "alias php=" line before appending a new one, so running
+# this script again does not pile up duplicate aliases.
+if [ ! -f "$ALIASES_FILE" ]; then
+	if ! user_exec touch -- "$ALIASES_FILE" > /dev/null 2>&1; then
+		# Root fallback for root-owned homedirs (nologin). noclobber uses O_EXCL,
+		# so a symlink planted at this path is never followed.
+		if ! { (
+			set -C
+			: > "$ALIASES_FILE"
+		) && chown -h "$user:$user" -- "$ALIASES_FILE"; }; then
+			check_result "$E_DISK" "Unable to create .bash_aliases"
+		fi
+	fi
+fi
+# Older versions created .bash_aliases as root:root; hand it back to the user so it
+# can be updated via user_exec. Only plain, non-hardlinked files are touched and
+# chown -h never follows a symlink swapped in after the check.
+if [ -f "$ALIASES_FILE" ] && [ ! -L "$ALIASES_FILE" ] \
+	&& [ "$(stat -c %u -- "$ALIASES_FILE")" != "$(id -u "$user")" ]; then
+	if [ "$(stat -c %h -- "$ALIASES_FILE")" -ne 1 ]; then
+		check_result "$E_FORBIDEN" "Aliases file has multiple hard links"
+	fi
+	chown -h "$user:$user" -- "$ALIASES_FILE"
+	check_result $? "Unable to fix ownership of .bash_aliases"
+fi
+aliases="$(user_exec grep -v '^alias php=' -- "$ALIASES_FILE")"
+if [ $? -gt 1 ]; then
+	check_result "$E_DISK" "Unable to read .bash_aliases"
+fi
+if ! {
+	[ -n "$aliases" ] && printf '%s\n' "$aliases"
+	printf '%s\n' "alias php='env php$version'"
+} | user_exec tee -- "$ALIASES_FILE" > /dev/null; then
+	check_result "$E_DISK" "Unable to write PHP CLI alias"
+fi
+
+update_user_value "$user" '$PHPCLI' "$version"
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+$BIN/v-log-action "system" "Info" "Users" "Default PHP CLI version changed (User: $user, Version: $version)."
+
+exit

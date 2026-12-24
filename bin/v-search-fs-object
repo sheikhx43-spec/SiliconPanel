@@ -1,0 +1,76 @@
+#!/bin/bash
+# bin/v-search-fs-object
+# SiliconPanel
+# Modified by MD MAINUL HASAN / Silicon Empire Ltd on 24/12/2026 (GPLv3)
+# Derived from upstream Hestia Control Panel / VestaCP (original upstream copyright notices preserved)
+# info: search file or directory
+# options: USER OBJECT [PATH]
+#
+# example: v-search-fs-object admin hello.txt
+#
+# This function search files and directories on the file system
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+user=$1
+object=$2
+path=$3
+
+# Includes
+# shellcheck source=/etc/siliconpanel/siliconpanel.conf
+source /etc/siliconpanel/siliconpanel.conf
+# shellcheck source=/usr/local/siliconpanel/func/main.sh
+source $HESTIA/func/main.sh
+# load config file
+source_conf "$HESTIA/conf/siliconpanel.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '2' "$#" 'USER OBJECT [PATH]'
+is_format_valid 'user'
+is_object_valid 'user' 'USER' "$user"
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+# Checking user homedir
+homedir=$(grep "^$user:" /etc/passwd | cut -f 6 -d :)
+if [ -z "$homedir" ]; then
+	echo "Error: user home directory doesn't exist"
+	exit 12
+fi
+# Resolve homedir itself too, in case it's a symlink, so the
+# comparison below is against the real path on both sides.
+rhomedir=$(readlink -f -- "$homedir")
+
+# Checking path
+# Replaced an unanchored substring path check with
+# an anchored `case` pattern. This prevents prefix
+# collisions (e.g. /home/user1 vs /home/user10) and
+# blocks path traversal by only allowing the exact
+# home directory or its subdirectories.
+if [ -n "$path" ]; then
+	rpath=$(readlink -f -- "$path")
+	case "$rpath" in
+		"$rhomedir" | "$rhomedir"/*) ;;
+		*)
+			echo "Error: invalid path $path"
+			exit 2
+			;;
+	esac
+	path=$rpath
+else
+	path=$rhomedir
+fi
+
+# Listing directory
+user_exec find "$path" -name "$object" \
+	-printf "%y|%m|%TY-%Tm-%Td|%TH:%TM|%u|%g|%s|%P\n" 2> /dev/null
+#    -printf "%y|%m|%TY-%Tm-%Td|%TH:%TM:%TS|%u|%g|%s|%P\n" 2>/dev/null
+
+# Exiting
+exit $?

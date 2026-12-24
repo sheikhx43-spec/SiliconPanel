@@ -1,0 +1,64 @@
+#!/bin/bash
+# bin/v-change-sys-ip-name
+# SiliconPanel
+# Modified by MD MAINUL HASAN / Silicon Empire Ltd on 24/12/2026 (GPLv3)
+# Derived from upstream Hestia Control Panel / VestaCP (original upstream copyright notices preserved)
+# info: change IP name
+# options: IP NAME
+#
+# example: v-change-sys-ip-name 203.0.113.1 acme.com
+# example: v-change-sys-ip-name 2001:db8::1 acme.com
+#
+# This function for changing dns domain associated with IP.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+ip="$1"
+ip_name="$2"
+
+# Includes
+# shellcheck source=/etc/siliconpanel/siliconpanel.conf
+source /etc/siliconpanel/siliconpanel.conf
+# shellcheck source=/usr/local/siliconpanel/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/siliconpanel/func/ip.sh
+source $HESTIA/func/ip.sh
+# load config file
+source_conf "$HESTIA/conf/siliconpanel.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '2' "$#" 'IP IP_NAME'
+if is_ipv6_address "$ip"; then
+	is_ipv6_format_valid "$ip"
+	ip=$(normalize_ipv6 "$ip")
+else
+	is_format_valid 'ip'
+fi
+is_format_valid 'ip_name'
+is_ip_valid "$ip"
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# Changing IP name
+update_ip_value '$NAME' "$ip_name"
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Logging
+$BIN/v-log-action "system" "Info" "System" "Changed associated DNS on $ip to $ip_name."
+log_event "$OK" "$ARGUMENTS"
+
+exit

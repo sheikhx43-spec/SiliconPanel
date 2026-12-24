@@ -1,0 +1,126 @@
+#!/bin/bash
+# bin/v-list-mail-domains
+# SiliconPanel
+# Modified by MD MAINUL HASAN / Silicon Empire Ltd on 24/12/2026 (GPLv3)
+# Derived from upstream Hestia Control Panel / VestaCP (original upstream copyright notices preserved)
+# info: list mail domains
+# options: USER [FORMAT]
+#
+# example: v-list-mail-domains admin
+#
+# This function of obtaining the list of all user domains.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+user=$1
+format=${2-shell}
+
+# Includes
+# shellcheck source=/etc/siliconpanel/siliconpanel.conf
+source /etc/siliconpanel/siliconpanel.conf
+# shellcheck source=/usr/local/siliconpanel/func/main.sh
+source $HESTIA/func/main.sh
+# load config file
+source_conf "$HESTIA/conf/siliconpanel.conf"
+
+# JSON list function
+json_list() {
+	IFS=$'\n'
+	i=1
+	objects=$(grep DOMAIN $USER_DATA/mail.conf | wc -l)
+	echo "{"
+	while read str; do
+		SSL_HTTP3=''
+		parse_object_kv_list "$str"
+		echo -n '    "'$DOMAIN'": {
+        "ANTIVIRUS": "'$ANTIVIRUS'",
+        "ANTISPAM": "'$ANTISPAM'",
+        "REJECT": "'$REJECT'",
+        "RATE_LIMIT": "'$RATE_LIMIT'",
+        "DKIM": "'$DKIM'",
+        "CATCHALL": "'$CATCHALL'",
+        "ACCOUNTS": "'$ACCOUNTS'",
+        "U_DISK": "'$U_DISK'",
+        "SSL": "'$SSL'",
+        "SSL_HTTP3": "'${SSL_HTTP3:-no}'",
+        "SUSPENDED": "'$SUSPENDED'",
+        "TIME": "'$TIME'",
+        "DATE": "'$DATE'",
+        "WEBMAIL_ALIAS": "'$WEBMAIL_ALIAS'",
+        "WEBMAIL": "'$WEBMAIL'"
+    }'
+		if [ "$i" -lt "$objects" ]; then
+			echo ','
+		else
+			echo
+		fi
+		((i++))
+	done < <(cat $USER_DATA/mail.conf)
+	echo '}'
+}
+
+# SHELL list function
+shell_list() {
+	IFS=$'\n'
+	echo "DOMAIN   ANTIVIRUS   ANTISPAM   DKIM  SSL   HTTP3   ACC   DISK   SPND   DATE"
+	echo "------   ---------   --------   ----  ---   -----   ---   ----   ---   ----"
+	while read str; do
+		SSL_HTTP3=''
+		parse_object_kv_list "$str"
+		echo -n "$DOMAIN $ANTIVIRUS $ANTISPAM $DKIM $SSL ${SSL_HTTP3:-no} $ACCOUNTS $U_DISK "
+		echo "$SUSPENDED $DATE"
+	done < <(cat $USER_DATA/mail.conf)
+}
+
+# PLAIN list function
+plain_list() {
+	IFS=$'\n'
+	while read str; do
+		SSL_HTTP3=''
+		parse_object_kv_list "$str"
+		echo -ne "$DOMAIN\t$ANTIVIRUS\t$ANTISPAM\t$DKIM\t$SSL\t$CATCHALL\t"
+		echo -e "$ACCOUNTS\t$U_DISK\t$SUSPENDED\t$TIME\t$DATE\t$WEBMAIL_ALIAS\t$WEBMAIL\t${SSL_HTTP3:-no}"
+	done < <(cat $USER_DATA/mail.conf)
+}
+
+# CSV list function
+csv_list() {
+	IFS=$'\n'
+	echo -n "DOMAIN,ANTIVIRUS,ANTISPAM,DKIM,SSL,CATCHALL,ACCOUNTS,U_DISK,"
+	echo "SUSPENDED,TIME,DATE,WEBMAIL_ALIAS,WEBMAIL,SSL_HTTP3"
+	while read str; do
+		SSL_HTTP3=''
+		parse_object_kv_list "$str"
+		echo -n "$DOMAIN,$ANTIVIRUS,$ANTISPAM,$DKIM,$SSL,$CATCHALL,$ACCOUNTS,"
+		echo "$U_DISK,$SUSPENDED,$TIME,$DATE,$WEBMAIL_ALIAS,$WEBMAIL,${SSL_HTTP3:-no}"
+	done < <(cat $USER_DATA/mail.conf)
+}
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '1' "$#" 'USER [FORMAT]'
+is_format_valid 'user'
+is_object_valid 'user' 'USER' "$user"
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# Listing data
+case $format in
+	json) json_list ;;
+	plain) plain_list ;;
+	csv) csv_list ;;
+	shell) shell_list | column -t ;;
+esac
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+exit

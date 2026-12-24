@@ -1,0 +1,63 @@
+#!/bin/bash
+# bin/v-list-user-files-restic
+# SiliconPanel
+# Modified by MD MAINUL HASAN / Silicon Empire Ltd on 24/12/2026 (GPLv3)
+# Derived from upstream Hestia Control Panel / VestaCP (original upstream copyright notices preserved)
+# info: backup system user with all its objects
+# options: USER SNAPSHOT FOLDER
+#
+# example: v-backup-user admin yes
+#
+# This function is used for backing up user with all its domains and databases.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+user=$1
+snapshot=$2
+folder=$3
+# Includes
+# shellcheck source=/etc/siliconpanel/siliconpanel.conf
+source /etc/siliconpanel/siliconpanel.conf
+# shellcheck source=/usr/local/siliconpanel/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/siliconpanel/func/domain.sh
+source $HESTIA/func/domain.sh
+# shellcheck source=/usr/local/siliconpanel/func/db.sh
+source $HESTIA/func/db.sh
+# shellcheck source=/usr/local/siliconpanel/func/backup.sh
+source $HESTIA/func/backup.sh
+# load config file
+source_conf "$HESTIA/conf/siliconpanel.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '1' "$#" 'USER'
+is_format_valid 'user'
+is_system_enabled "$BACKUP_SYSTEM" 'BACKUP_SYSTEM'
+is_object_valid 'user' 'USER' "$user"
+is_object_unsuspended 'user' 'USER' "$user"
+if [[ ! "$snapshot" =~ ^[a-fA-F0-9]{8,64}$ ]]; then
+	check_result "$E_INVALID" "Invalid snapshot ID format"
+fi
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+source_conf "$HESTIA/conf/restic.conf"
+
+restic --no-lock --repo "${REPO%/}/$user" --password-file "$USER_DATA/restic.conf" --json ls -- "$snapshot" "$folder"
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+exit

@@ -1,0 +1,127 @@
+#!/bin/bash
+# bin/v-change-web-domain-ip
+# SiliconPanel
+# Modified by MD MAINUL HASAN / Silicon Empire Ltd on 24/12/2026 (GPLv3)
+# Derived from upstream Hestia Control Panel / VestaCP (original upstream copyright notices preserved)
+# info: change web domain ip
+# options: USER DOMAIN DOMAIN [RESTART]
+#
+# example: v-change-web-domain-ip admin example.com 167.86.105.230 yes
+#
+# This function is used for changing domain ip
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+user=$1
+domain=$2
+domain_idn=$2
+ip=$3
+restart=$4
+
+# Includes
+# shellcheck source=/etc/siliconpanel/siliconpanel.conf
+source /etc/siliconpanel/siliconpanel.conf
+# shellcheck source=/usr/local/siliconpanel/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/siliconpanel/func/domain.sh
+source $HESTIA/func/domain.sh
+# shellcheck source=/usr/local/siliconpanel/func/ip.sh
+source $HESTIA/func/ip.sh
+# load config file
+source_conf "$HESTIA/conf/siliconpanel.conf"
+
+# Additional argument formatting
+format_domain
+format_domain_idn
+# TODO: $domain_idn not used in this script - maybe $domain should be converted to $doman_idn ?
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '3' "$#" 'USER DOMAIN IP [RESTART]'
+# IPv6 addresses are handled by v-change-web-domain-ipv6
+if is_ipv6_address "$ip"; then
+	exec "$BIN/v-change-web-domain-ipv6" "$user" "$domain" "$ip" "$restart"
+fi
+is_format_valid 'user' 'domain' 'ip' 'restart'
+is_system_enabled "$WEB_SYSTEM" 'WEB_SYSTEM'
+is_object_valid 'user' 'USER' "$user"
+is_object_unsuspended 'user' 'USER' "$user"
+is_object_valid 'web' 'DOMAIN' "$domain"
+is_object_unsuspended 'web' 'DOMAIN' "$domain"
+if [ -n "$ip" ]; then
+	is_ip_valid "$ip" "$user"
+fi
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# Preparing variables for vhost replace
+get_domain_values 'web'
+if [ -z "$ip" ] && [ -z "$IP6" ]; then
+	check_result "$E_INVALID" "web domain $domain needs an IPv4 or IPv6 address"
+fi
+old=$(get_real_ip "$IP")
+new=$(get_real_ip "$ip")
+
+# Update config
+update_object_value 'web' 'DOMAIN' "$domain" '$IP' "$3"
+
+if [ -n "$old" ] && [ -n "$new" ]; then
+	# Replacing vhost
+	replace_web_config "$WEB_SYSTEM" "$TPL.tpl"
+	if [ "$SSL" = 'yes' ]; then
+		replace_web_config "$WEB_SYSTEM" "$TPL.stpl"
+	fi
+
+	# Replacing proxy vhost
+	if [ -n "$PROXY_SYSTEM" ] && [ -n "$PROXY" ]; then
+		replace_web_config "$PROXY_SYSTEM" "$PROXY.tpl"
+		if [ "$SSL" = 'yes' ]; then
+			replace_web_config "$PROXY_SYSTEM" "$PROXY.stpl"
+		fi
+	fi
+else
+	# Adding or removing the IPv4 address of a dual-stack domain changes the
+	# listen directives, so the configuration is rebuilt from the templates
+	$BIN/v-rebuild-web-domain "$user" "$domain" 'no'
+	check_result $? "Rebuild of web domain $domain failed" > /dev/null
+fi
+
+# Check for webmail
+if [ -n "$IMAP_SYSTEM" ] && [ -n "$(grep -F "DOMAIN='$domain'" "$USER_DATA/mail.conf" 2> /dev/null)" ]; then
+	$BIN/v-rebuild-mail-domain "$user" "$domain"
+fi
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Update counters
+if [ -n "$new" ]; then
+	increase_ip_value "$new"
+fi
+if [ -n "$old" ]; then
+	decrease_ip_value "$old"
+fi
+
+# Restart web server
+$BIN/v-restart-web "$restart"
+check_result $? "WEB restart failed" > /dev/null
+
+$BIN/v-restart-proxy "$restart"
+check_result $? "Proxy restart failed" > /dev/null
+
+# Logging
+$BIN/v-log-action "$user" "Info" "Web" "Web domain IP address changed (IP: $3, Domain: $domain)."
+log_event "$OK" "$ARGUMENTS"
+
+exit

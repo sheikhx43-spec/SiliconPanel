@@ -1,0 +1,117 @@
+#!/bin/bash
+# bin/v-add-firewall-ban
+# SiliconPanel
+# Modified by MD MAINUL HASAN / Silicon Empire Ltd on 24/12/2026 (GPLv3)
+# Derived from upstream Hestia Control Panel / VestaCP (original upstream copyright notices preserved)
+# info: add firewall blocking rule
+# options: IP_CIDR CHAIN
+#
+# example: v-add-firewall-ban 37.120.129.20 MAIL
+# example: v-add-firewall-ban 2001:db8::bad MAIL
+#
+# This function adds new blocking rule to system firewall
+#
+# IPv6 bans block the whole /64 of the address (FIREWALL_IPV6_BAN_PREFIX in
+# hestia.conf), unless it contains an address of this server or an excluded
+# address. The banlist keeps the banned address.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+ipv4_cidr=$1
+chain=$(echo "$2" | tr '[:lower:]' '[:upper:]')
+
+# Defining absolute path for iptables and modprobe
+iptables="/sbin/iptables"
+ip6tables="/sbin/ip6tables"
+
+# Includes
+# shellcheck source=/etc/siliconpanel/siliconpanel.conf
+source /etc/siliconpanel/siliconpanel.conf
+# shellcheck source=/usr/local/siliconpanel/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/siliconpanel/func/firewall.sh
+source $HESTIA/func/firewall.sh
+# load config file
+source_conf "$HESTIA/conf/siliconpanel.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '2' "$#" 'IP_CIDR CHAIN'
+if [[ "$ipv4_cidr" == *:* ]]; then
+	ipv6_cidr="$ipv4_cidr"
+	is_format_valid 'ipv6_cidr' 'chain'
+	if [ "$ipv4_cidr" != '::1' ]; then
+		is_ipv6_ban_address_valid "$ipv4_cidr"
+	fi
+else
+	is_format_valid 'ipv4_cidr' 'chain'
+fi
+is_system_enabled "$FIREWALL_SYSTEM" 'FIREWALL_SYSTEM'
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# Self heal iptables links
+heal_iptables_links
+
+# Checking server ip
+if [ -e "$HESTIA/data/ips/$ipv4_cidr" ] || [ "$ipv4_cidr" = '127.0.0.1' ] || [ "$ipv4_cidr" = '::1' ]; then
+	exit
+fi
+
+# Checking ip exclusions
+excludes="$HESTIA/data/firewall/excludes.conf"
+check_excludes=$(grep "^$ipv4_cidr$" $excludes 2> /dev/null)
+if [ -n "$check_excludes" ]; then
+	exit
+fi
+
+# Checking ip in banlist
+conf="$HESTIA/data/firewall/banlist.conf"
+check_ip=$(grep "IP='$ipv4_cidr' CHAIN='$chain'" $conf 2> /dev/null)
+if [ -n "$check_ip" ]; then
+	exit
+fi
+
+# Adding chain
+$BIN/v-add-firewall-chain $chain
+
+# Generating timestamp
+time_n_date=$(date +'%T %F')
+time=$(echo "$time_n_date" | cut -f 1 -d \ )
+date=$(echo "$time_n_date" | cut -f 2 -d \ )
+
+# Adding ip to banlist
+echo "IP='$ipv4_cidr' CHAIN='$chain' TIME='$time' DATE='$date'" >> $conf
+if [[ "$ipv4_cidr" == *:* ]]; then
+	# The network may already be blocked because of another address
+	ban_network=$(echo "$chain $ipv4_cidr" | get_ipv6_ban_networks | cut -d ' ' -f 2)
+	if ! $ip6tables -C fail2ban-$chain -s $ban_network -j DROP 2> /dev/null; then
+		$ip6tables -I fail2ban-$chain 1 -s $ban_network -j DROP 2> /dev/null
+	fi
+else
+	$iptables -I fail2ban-$chain 1 -s $ipv4_cidr \
+		-j DROP 2> /dev/null
+fi
+
+# Changing permissions
+chmod 660 $conf
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Logging
+$BIN/v-log-action "system" "Warning" "Firewall" "Banned IP address $ipv4_cidr."
+log_event "$OK" "$ARGUMENTS"
+
+exit

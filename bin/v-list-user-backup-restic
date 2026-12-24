@@ -1,0 +1,124 @@
+#!/bin/bash
+# bin/v-list-user-backup-restic
+# SiliconPanel
+# Modified by MD MAINUL HASAN / Silicon Empire Ltd on 24/12/2026 (GPLv3)
+# Derived from upstream Hestia Control Panel / VestaCP (original upstream copyright notices preserved)
+# info: backup system user with all its objects
+# options: USER NOTIFY
+#
+# example: v-backup-user admin yes
+#
+# This function is used for backing up user with all its domains and databases.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+user=$1
+snapshot=$2
+format=${3-plain}
+# Includes
+# shellcheck source=/etc/siliconpanel/siliconpanel.conf
+source /etc/siliconpanel/siliconpanel.conf
+# shellcheck source=/usr/local/siliconpanel/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/siliconpanel/func/domain.sh
+source $HESTIA/func/domain.sh
+# shellcheck source=/usr/local/siliconpanel/func/db.sh
+source $HESTIA/func/db.sh
+# shellcheck source=/usr/local/siliconpanel/func/backup.sh
+source $HESTIA/func/backup.sh
+# load config file
+source_conf "$HESTIA/conf/siliconpanel.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '1' "$#" 'USER'
+is_format_valid 'user'
+is_system_enabled "$BACKUP_SYSTEM" 'BACKUP_SYSTEM'
+is_object_valid 'user' 'USER' "$user"
+is_object_unsuspended 'user' 'USER' "$user"
+if [[ ! "$snapshot" =~ ^[a-fA-F0-9]{8,64}$ ]]; then
+	check_result "$E_INVALID" "Invalid snapshot ID format"
+fi
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# JSON list function
+json_list() {
+	echo '{'
+	echo '    "'$BACKUP'": {
+		"TYPE": "'$TYPE'",
+		"WEB": "'$WEB'",
+		"DNS": "'$DNS'",
+		"MAIL": "'$MAIL'",
+		"DB": "'$DB'",
+		"CRON": "'$CRON'",
+		"UDIR": "'$UDIR'",
+		"RUNTIME": "'$RUNTIME'",
+		"TIME": "'$TIME'",
+		"DATE": "'$DATE'"
+	}'
+	echo '}'
+}
+
+# SHELL list function
+shell_list() {
+	echo "BACKUP:         $BACKUP"
+	echo "TYPE:           $TYPE"
+	echo "RUNTIME:        $RUNTIME min"
+	echo "WEB:            ${WEB//,/ }"
+	echo "DNS:            ${DNS//,/ }"
+	echo "MAIL:           ${MAIL//,/ }"
+	echo "DB:             ${DB//,/ }"
+	echo "CRON:           $CRON"
+	echo "UDIR:           ${UDIR//,/ }"
+	echo "TIME:           $TIME"
+	echo "DATE:           $DATE"
+}
+
+# PLAIN list function
+plain_list() {
+	echo -ne "$BACKUP\t$TYPE\t$WEB\t$DNS\t$MAIL\t$DB\t$CRON\t"
+	echo -e "$UDIR\t$RUNTIME\t$TIME\t$DATE"
+}
+
+source_conf $HESTIA/conf/restic.conf
+
+# Stage in root-owned $BACKUP, not the user's home, to avoid races
+# where the user swaps the tmp dir before root reads/writes it
+tmpdir=$(mktemp -p "${BACKUP_TEMP:-$BACKUP}" -d)
+[ -n "$tmpdir" ] && [ -d "$tmpdir" ] || check_result "$E_DISK" "Unable to create temporary directory"
+if ! restic --no-lock --repo "${REPO%/}/$user" --password-file "$USER_DATA/restic.conf" --json dump -- "$snapshot" "/home/$user/backup/backup.conf" > "$tmpdir/backup.conf"; then
+	rm -fr "$tmpdir"
+	check_result "$E_NOTEXIST" "Unable to download from snapshot"
+fi
+
+parse_untrusted_conf_file "$tmpdir/backup.conf" \
+	BACKUP TYPE SIZE WEB DNS MAIL DB CRON UDIR RUNTIME TIME DATE || {
+	rc=$?
+	rm -fr "$tmpdir"
+	exit "$rc"
+}
+
+rm -fr "$tmpdir"
+# Listing data
+case $format in
+	json) json_list ;;
+	plain) plain_list ;;
+	shell) shell_list ;;
+esac
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+exit

@@ -1,0 +1,32 @@
+{
+	"name": "silicon-panel",
+	"version": "1.0.0",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"dev": "node server.ts",
+		"build": "vitepress build docs",
+		"start": "NODE_ENV=production node server.ts",
+		"docs:dev": "vitepress dev docs --host 0.0.0.0 --port 3000",
+		"docs:build": "vitepress build docs",
+		"docs:preview": "vitepress preview docs --host 0.0.0.0 --port 3000",
+		"docs:test": "vitest run --config docs/.vitepress/vitest.config.js",
+		"lint": "biome lint docs/.vitepress docs/_data",
+		"release:pack": "bash scripts/pack-release.sh"
+	},
+	"dependencies": {
+		"express": "^5.3.0"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "^2.6.8",
+		"@fortawesome/fontawesome-free": "^7.3.1",
+		"@testing-library/vue": "^8.1.0",
+		"@types/express": "^5.0.6",
+		"@vitejs/plugin-vue": "^6.0.11",
+		"floating-vue": "^5.4.0",
+		"jsdom": "^31.0.1",
+		"vitepress": "^1.6.4",
+		"vitest": "^5.1.0",
+		"vue": "^3.5.45"
+	}
+}

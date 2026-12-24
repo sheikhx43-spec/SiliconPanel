@@ -1,0 +1,251 @@
+#!/bin/bash
+# bin/v-update-letsencrypt-ssl
+# SiliconPanel
+# Modified by MD MAINUL HASAN / Silicon Empire Ltd on 24/12/2026 (GPLv3)
+# Derived from upstream Hestia Control Panel / VestaCP (original upstream copyright notices preserved)
+# info: update letsencrypt ssl certificates
+# options: NONE
+#
+# example: v-update-letsencrypt-ssl
+#
+# This function for renew letsencrypt expired ssl certificate for all users
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Includes
+# shellcheck source=/etc/siliconpanel/siliconpanel.conf
+source /etc/siliconpanel/siliconpanel.conf
+# shellcheck source=/usr/local/siliconpanel/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/siliconpanel/func/syshealth.sh
+source $HESTIA/func/syshealth.sh
+# load config file
+source_conf "$HESTIA/conf/siliconpanel.conf"
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# Force UTF-8 so idn2 can handle non-ASCII domains
+export LC_ALL=C.UTF-8
+
+# Renewal failures to report to the admin at the end of the run
+le_failures=''
+
+# Record a failed renewal for the admin report: type, user, domain, message
+add_le_failure() {
+	le_failures+="Domain: $3 ($1)
+User: $2
+$4
+
+"
+}
+
+# Set LE counter
+lecounter=0
+max_LE_failures=30
+days_valid_setting=31
+if [ "$LE_STAGING" = "yes" ]; then
+	# Overwrite setting to allow testing for renewal to be done easier
+	days_valid_setting=181
+fi
+
+# Checking user certificates
+for user in $("$BIN/v-list-users" list); do
+	USER_DATA=$HESTIA/data/users/$user
+
+	for domain in $(search_objects 'web' 'LETSENCRYPT' 'yes' 'DOMAIN'); do
+		# Clear any keys related to web domains
+		sanitize_config_file "web"
+		domain_suspended="$(get_object_value 'web' 'DOMAIN' "$domain" '$SUSPENDED')"
+		if [ "$domain_suspended" = "yes" ]; then
+			continue
+		fi
+
+		fail_counter="$(get_object_value 'web' 'DOMAIN' "$domain" '$LETSENCRYPT_FAIL_COUNT')"
+		if [[ "$fail_counter" -gt "$max_LE_failures" ]]; then
+			continue
+		fi
+
+		crt_data=$(openssl x509 -text -in $USER_DATA/ssl/$domain.crt)
+		not_after=$(echo "$crt_data" | grep "Not After" | cut -f 2,3,4 -d :)
+		expiration=$(date -d "$not_after" +%s)
+		now=$(date +%s)
+		seconds_valid=$((expiration - now))
+		days_valid=$((seconds_valid / 86400))
+		if [[ "$days_valid" -lt "$days_valid_setting" ]]; then
+			if [ $lecounter -gt 0 ]; then
+				sleep 10
+			fi
+			((lecounter++))
+
+			# Convert main domain to punycode, as it is stored that way in the certificate
+			domain_idn=$(idn2 --quiet "${domain,,}" 2> /dev/null || echo "${domain,,}")
+
+			aliases=$(echo "$crt_data" | grep DNS:)
+			aliases=$(echo "$aliases" | sed -e "s/DNS://g" -e "s/,//g")
+			aliases=$(echo "$aliases" | tr ' ' '\n' | sed "/^$/d")
+			aliases=$(echo "$aliases" | grep -vxF "$domain_idn")
+			aliases=$(echo "$aliases" | sed -e ':a;N;$!ba;s/\n/,/g')
+
+			# Parsing domain
+			unset SSL_KEY_ALGO
+			parse_object_kv_list $(grep -F "DOMAIN='$domain'" $USER_DATA/web.conf)
+
+			# Map each web.conf alias in punycode to its original form
+			unset alias_map
+			declare -A alias_map
+			IFS=',' read -r -a ALIASES <<< "$ALIAS"
+			for a in "${ALIASES[@]}"; do
+				[[ -z "$a" ]] && continue
+				a_idn=$(idn2 --quiet "$a" 2> /dev/null || echo "$a")
+				alias_map["${a_idn,,}"]="$a"
+			done
+
+			# Unset f_aliases
+			f_aliases=''
+
+			# Loop through all crt aliases (punycode) and keep the original web.conf form
+			for alias in ${aliases//,/ }; do
+				# Validate if the alias still exists in web.conf
+				if [[ -n "${alias_map[${alias,,}]}" ]]; then
+					f_aliases+="${alias_map[${alias,,}]},"
+				fi
+			done
+
+			# Remove trailing comma
+			f_aliases=${f_aliases%,}
+
+			# Write the filtered alias list to the default var
+			aliases=$f_aliases
+
+			# Preserve the key algorithm the domain was issued with.
+			# Domains created before SSL_KEY_ALGO existed fall back to
+			# rsa so renewals never silently switch an existing cert
+			# to ecdsa.
+			msg=$($BIN/v-add-letsencrypt-domain "$user" "$domain" "$aliases" "" "${SSL_KEY_ALGO:-rsa}")
+			if [ $? -ne 0 ]; then
+				echo "$msg"
+				log_event "$E_INVALID" "$domain $msg"
+				$BIN/v-log-action "$user" "Error" "Web" "Let's Encrypt SSL certificate update failed (Domain: $domain)."
+				add_le_failure "web" "$user" "$domain" "$msg"
+				if [ -z "$fail_counter" ]; then
+					add_object_key "web" 'DOMAIN' "$domain" 'LETSENCRYPT_FAIL_COUNT' 'LETSENCRYPT'
+				fi
+				((fail_counter++))
+				update_object_value 'web' 'DOMAIN' "$domain" '$LETSENCRYPT_FAIL_COUNT' "$fail_counter"
+			else
+				# Reset fail counter to 0
+				if [[ -n "$fail_counter" ]]; then
+					update_object_value 'web' 'DOMAIN' "$domain" '$LETSENCRYPT_FAIL_COUNT' '0'
+				fi
+				$BIN/v-log-action "$user" "Info" "Web" "Let's Encrypt SSL certificate renewed (Domain: $domain)."
+			fi
+
+			if [ -n "$UPDATE_HOSTNAME_SSL" ] && [ "$UPDATE_HOSTNAME_SSL" = "yes" ]; then
+				hostname=$(hostname -f)
+				if [ "$hostname" = "$domain" ]; then
+					$BIN/v-update-host-certificate "$user" "$domain"
+				fi
+			fi
+
+		fi
+	done
+
+	for domain in $(search_objects 'mail' 'LETSENCRYPT' 'yes' 'DOMAIN'); do
+
+		domain_suspended="$(get_object_value 'mail' 'DOMAIN' "$domain" '$SUSPENDED')"
+		if [ "$domain_suspended" = "yes" ]; then
+			continue
+		fi
+
+		fail_counter="$(get_object_value 'mail' 'DOMAIN' "$domain" '$LETSENCRYPT_FAIL_COUNT')"
+		if [[ "$fail_counter" -gt "$max_LE_failures" ]]; then
+			continue
+		fi
+
+		# A web domain named mail.<domain> shares this data cert and can
+		# update it before the mail service cert is installed. Check the
+		# cert actually used by the mail service.
+		mail_crt="$HOMEDIR/$user/conf/mail/$domain/ssl/$domain.crt"
+		[ -f "$mail_crt" ] || mail_crt="$USER_DATA/ssl/mail.$domain.crt"
+		crt_data=$(openssl x509 -text -in "$mail_crt")
+		not_after=$(echo "$crt_data" | grep "Not After" | cut -f 2,3,4 -d :)
+		expiration=$(date -d "$not_after" +%s)
+		now=$(date +%s)
+		seconds_valid=$((expiration - now))
+		days_valid=$((seconds_valid / 86400))
+		if [[ "$days_valid" -lt "$days_valid_setting" ]]; then
+			if [ $lecounter -gt 0 ]; then
+				sleep 10
+			fi
+			((lecounter++))
+
+			# Preserve the key algorithm the mail cert was issued
+			# with, defaulting to rsa for domains predating
+			# SSL_KEY_ALGO.
+			unset SSL_KEY_ALGO
+			mail_key_algo="$(get_object_value 'mail' 'DOMAIN' "$domain" '$SSL_KEY_ALGO')"
+
+			msg=$($BIN/v-add-letsencrypt-domain "$user" "$domain" "" "yes" "${mail_key_algo:-rsa}")
+			if [ $? -ne 0 ]; then
+				echo "$msg"
+				$BIN/v-log-action "$user" "Error" "Web" "Let's Encrypt SSL certificate update failed (Domain: $domain)."
+				log_event "$E_INVALID" "$domain $msg"
+				add_le_failure "mail" "$user" "$domain" "$msg"
+				if [ -z "$fail_counter" ]; then
+					add_object_key "mail" 'DOMAIN' "$domain" 'LETSENCRYPT_FAIL_COUNT' 'LETSENCRYPT'
+				fi
+				((fail_counter++))
+				update_object_value 'mail' 'DOMAIN' "$domain" '$LETSENCRYPT_FAIL_COUNT' "$fail_counter"
+			else
+				# Reset fail counter to 0
+				if [[ -n "$fail_counter" ]]; then
+					update_object_value 'mail' 'DOMAIN' "$domain" '$LETSENCRYPT_FAIL_COUNT' '0'
+				fi
+				$BIN/v-log-action "$user" "Info" "Web" "Let's Encrypt SSL certificate renewed (Domain: $domain)."
+			fi
+		fi
+	done
+
+done
+
+# Send one summary email to the admin if any renewal failed
+if [ -n "$le_failures" ]; then
+	email=$("$BIN/v-list-user" "$ROOT_USER" json | jq -r '.[].CONTACT')
+	if [ -n "$email" ]; then
+		subj="$(hostname): Let's Encrypt SSL certificate renewal failed"
+		{
+			echo "The following Let's Encrypt SSL certificates could not be renewed:"
+			echo
+			# The mail is sent as HTML: escape the error messages
+			echo -n "$le_failures" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'
+			echo "Renewal will be retried on the next run (up to $max_LE_failures attempts per domain)."
+			echo
+			echo "--"
+			echo "Hestia Control Panel"
+			echo "$(hostname)"
+		} | $SENDMAIL -s "$subj" "$email"
+	fi
+fi
+
+# Restart related services
+$BIN/v-restart-web
+$BIN/v-restart-mail
+
+if [ -n "$PROXY_SYSTEM" ]; then
+	$BIN/v-restart-proxy
+fi
+
+#----------------------------------------------------------#
+#                        Hestia                            #
+#----------------------------------------------------------#
+
+log_event "$OK" "$EVENT"
+
+exit

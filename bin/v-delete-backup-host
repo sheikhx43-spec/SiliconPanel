@@ -1,0 +1,66 @@
+#!/bin/bash
+# bin/v-delete-backup-host
+# SiliconPanel
+# Modified by MD MAINUL HASAN / Silicon Empire Ltd on 24/12/2026 (GPLv3)
+# Derived from upstream Hestia Control Panel / VestaCP (original upstream copyright notices preserved)
+# info: delete backup ftp server
+# options: TYPE [HOST]
+#
+# example: v-delete-backup-host sftp
+#
+# This function deletes ftp backup host
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+type=$1
+
+# Includes
+# shellcheck source=/etc/siliconpanel/siliconpanel.conf
+source /etc/siliconpanel/siliconpanel.conf
+# shellcheck source=/usr/local/siliconpanel/func/main.sh
+source $HESTIA/func/main.sh
+# load config file
+source_conf "$HESTIA/conf/siliconpanel.conf"
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '1' "$#" 'TYPE [HOST]'
+types=$(echo "$BACKUP_SYSTEM" | sed "s/,/\n/g" | grep "^$type$")
+if [ -z "$types" ]; then
+	echo "Error: invalid backup type"
+	log_event "$E_INVALID" "$ARGUMENTS"
+	exit "$E_INVALID"
+fi
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# Deleting host config
+rm -f $HESTIA/conf/$type.backup.conf
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Updating hestia.conf
+bckp=$(echo "$BACKUP_SYSTEM" \
+	| sed "s/,/\n/g" \
+	| sed "s/^$type$//" \
+	| sed "/^$/d" \
+	| sed ':a;N;$!ba;s/\n/,/g')
+sed -i "s/BACKUP_SYSTEM=.*/BACKUP_SYSTEM='$bckp'/g" $HESTIA/conf/siliconpanel.conf
+
+# Logging
+$BIN/v-log-action "system" "Info" "Backup" "Removed remote backup host (Host: $host, Type: $type)."
+log_event "$OK" "$ARGUMENTS"
+
+exit

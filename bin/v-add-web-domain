@@ -1,0 +1,332 @@
+#!/bin/bash
+# bin/v-add-web-domain
+# SiliconPanel
+# Modified by MD MAINUL HASAN / Silicon Empire Ltd on 24/12/2026 (GPLv3)
+# Derived from upstream Hestia Control Panel / VestaCP (original upstream copyright notices preserved)
+# info: add web domain
+# options: USER DOMAIN [IP] [RESTART] [ALIASES] [PROXY_EXTENSIONS] [IPV6]
+#
+# example: v-add-web-domain admin wonderland.com 192.18.22.43 yes www.wonderland.com
+# example: v-add-web-domain admin wonderland.com 192.18.22.43 yes '' '' 2001:db8::10
+#
+# This function adds virtual host to a server. In cases when ip is
+# undefined in the script, "default" template will be used. The alias of
+# `www.domain.tld` type will be automatically assigned to the domain unless
+# "none" is transmitted as argument or the package of the user allows 0 web
+# aliases. If ip have associated dns name, this
+# domain will also get the alias domain-tpl.$ipname. An alias with the ip
+# name is useful during the site testing while dns isn't moved to server yet.
+# The domain gets the first IPv6 address available to the user unless IPV6
+# is an address of the user or "none".
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+user=$1
+domain=$2
+domain_idn=$2
+ip=$3
+restart=$4 # will be moved to the end soon
+aliases=$5
+proxy_ext=$6
+ipv6=$7
+
+# Includes
+# shellcheck source=/etc/siliconpanel/siliconpanel.conf
+source /etc/siliconpanel/siliconpanel.conf
+# shellcheck source=/usr/local/siliconpanel/func/main.sh
+source $HESTIA/func/main.sh
+# shellcheck source=/usr/local/siliconpanel/func/domain.sh
+source $HESTIA/func/domain.sh
+# shellcheck source=/usr/local/siliconpanel/func/ip.sh
+source $HESTIA/func/ip.sh
+# shellcheck source=/usr/local/siliconpanel/func/syshealth.sh
+source $HESTIA/func/syshealth.sh
+# load config file
+source_conf "$HESTIA/conf/siliconpanel.conf"
+
+# Additional argument formatting
+format_domain
+format_domain_idn
+format_aliases
+domain_utf=$(idn2 --quiet -d "$domain_idn")
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+is_system_enabled "$WEB_SYSTEM" 'WEB_SYSTEM'
+check_args '2' "$#" 'USER DOMAIN [IP] [RESTART] [ALIASES] [PROXY_EXTENSIONS] [IPV6]'
+is_format_valid 'user' 'domain' 'aliases' 'ip' 'proxy_ext' 'restart'
+# idn2 maps Unicode dot variants to '.', so check the name used in paths
+if ! is_domain_name_safe "$domain_idn"; then
+	check_result "$E_INVALID" "invalid domain format :: $domain"
+fi
+is_object_valid 'user' 'USER' "$user"
+is_object_unsuspended 'user' 'USER' "$user"
+is_package_full 'WEB_DOMAINS'
+
+if [ "$aliases" != "none" ]; then
+	ALIAS="$aliases"
+	is_package_full 'WEB_ALIASES'
+fi
+
+if [ "$($BIN/v-list-web-domain $user $domain_utf plain | cut -f 1) " != "$domain" ]; then
+	is_domain_new 'web' "$domain_utf,$aliases"
+fi
+if [ "$($BIN/v-list-web-domain $user $domain_idn plain | cut -f 1) " != "$domain" ]; then
+	is_domain_new 'web' "$domain_idn,$aliases"
+else
+	is_domain_new 'web' "$domain,$aliases"
+fi
+if [ -z "$(is_ip_format_valid $domain)" ]; then
+	echo "Error: Invalid domain format. IP address detected as input."
+	exit 1
+fi
+
+is_dir_symlink "$HOMEDIR/$user/web"
+is_dir_symlink "$HOMEDIR/$user/web/$domain"
+
+is_base_domain_owner "$domain,$aliases"
+
+if [ -n "$ip" ]; then
+	is_ip_valid "$ip" "$user"
+else
+	get_user_ip_if_available
+fi
+
+# Without IPV6 the first IPv6 address available to the user is assigned
+if [ "$ipv6" = 'none' ]; then
+	ipv6=''
+	local_ipv6=''
+elif [ -n "$ipv6" ]; then
+	is_format_valid 'ipv6'
+	ipv6=$(normalize_ipv6 "$ipv6")
+else
+	get_user_ipv6
+fi
+if [ -n "$ipv6" ]; then
+	is_ipv6_valid "$ipv6" "$user"
+fi
+if [ -z "$ip" ] && [ -z "$ipv6" ]; then
+	check_result "$E_INVALID" "web domain $domain needs an IPv4 or IPv6 address"
+fi
+
+# Perform verification if read-only mode is enabled
+check_hestia_demo_mode
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# Reading user values
+source_conf "$USER_DATA/user.conf"
+
+[[ -e "$HOMEDIR/$user/web/$domain" ]] && check_result "$E_EXISTS" "Web domain folder for $domain should not exist"
+
+# Remove the partially created domain directory and logs when a step below
+# fails, so that the domain can be added again. Exits with the status of the
+# failed step.
+remove_new_domain_dir() {
+	local rc=$?
+	(cd_user_dir "$user" "web" root && rm -rf -- "./$domain")
+	rm -f "/var/log/$WEB_SYSTEM/domains/$domain.bytes" \
+		"/var/log/$WEB_SYSTEM/domains/$domain.log" \
+		"/var/log/$WEB_SYSTEM/domains/$domain.error.log"
+	exit "$rc"
+}
+
+# Creating domain directories
+# Operate relative to the verified root-owned web directory, a user who owns
+# $HOMEDIR/$user could otherwise swap "web" for a symlink at any time
+(
+	enter_user_dir "$user" "web" root
+	mkdir -- "./$domain" || check_result "$E_EXISTS" "Web domain folder for $domain should not exist"
+	if ! chown -h "$user:$user" -- "./$domain"; then
+		rmdir -- "./$domain"
+		check_result "$E_FORBIDEN" "Unable to change the owner of $HOMEDIR/$user/web/$domain"
+	fi
+	exit 0
+) || exit $?
+$BIN/v-add-fs-directory "$user" "$HOMEDIR/$user/web/$domain/public_html"
+$BIN/v-add-fs-directory "$user" "$HOMEDIR/$user/web/$domain/document_errors"
+$BIN/v-add-fs-directory "$user" "$HOMEDIR/$user/web/$domain/cgi-bin"
+$BIN/v-add-fs-directory "$user" "$HOMEDIR/$user/web/$domain/private"
+$BIN/v-add-fs-directory "$user" "$HOMEDIR/$user/web/$domain/stats"
+$BIN/v-add-fs-directory "$user" "$HOMEDIR/$user/web/$domain/logs"
+
+# Creating domain logs
+touch /var/log/$WEB_SYSTEM/domains/$domain.bytes \
+	/var/log/$WEB_SYSTEM/domains/$domain.log \
+	/var/log/$WEB_SYSTEM/domains/$domain.error.log
+# The logs directory is owned by the user, link inside the verified directory
+(
+	enter_user_dir "$user" "web/$domain/logs"
+	ln -f -s /var/log/$WEB_SYSTEM/domains/$domain.*log .
+	exit 0
+) || remove_new_domain_dir
+
+# Adding domain skeleton
+user_exec cp -r $WEBTPL/skel/* "$HOMEDIR/$user/web/$domain/" > /dev/null 2>&1
+# Content is owned by the user, never edit it as root
+user_exec find "$HOMEDIR/$user/web/$domain/" -type f \
+	-exec sed -i "s/%domain%/$domain/g" {} + > /dev/null 2>&1
+
+# Changing file owner & permission
+(
+	enter_user_dir "$user" "web" root
+	chown -R --no-dereference "$user:$user" -- "./$domain"
+	exit 0
+) || remove_new_domain_dir
+chown root:$user /var/log/$WEB_SYSTEM/domains/$domain.* $conf
+chmod 640 /var/log/$WEB_SYSTEM/domains/$domain.*
+user_exec chmod 751 $HOMEDIR/$user/web/$domain/*
+user_exec chmod 551 $HOMEDIR/$user/web/$domain/stats $HOMEDIR/$user/web/$domain/logs
+# Apply 755 to directories (excluding public_html) and 644 to files
+user_exec find "$HOMEDIR/$user/web/$domain/public_html" -mindepth 1 -type d -exec chmod 755 {} +
+user_exec find "$HOMEDIR/$user/web/$domain/public_html" -type f -exec chmod 644 {} +
+
+# domain folder permissions: DOMAINDIR_WRITABLE: default-val:no source:hestia.conf
+DOMAINDIR_MODE=551
+if [ "$DOMAINDIR_WRITABLE" = 'yes' ]; then DOMAINDIR_MODE=751; fi
+
+user_exec chmod $DOMAINDIR_MODE $HOMEDIR/$user/web/$domain
+(
+	enter_user_dir "$user" "web/$domain"
+	chown --no-dereference "$user:www-data" -- public_*html
+	exit 0
+) || remove_new_domain_dir
+
+# Adding PHP-FPM backend
+if [ -n "$WEB_BACKEND" ]; then
+	if [ -z "$BACKEND_TEMPLATE" ]; then
+		BACKEND_TEMPLATE='default'
+		if [ -z "$(grep BACKEND_TEMPLATE $USER_DATA/user.conf)" ]; then
+			sed -i "s/^DNS_TEMPL/BACKEND_TEMPLATE='default'\nDNS_TEMPL/g" \
+				$USER_DATA/user.conf
+		else
+			update_user_value "$user" '$BACKEND_TEMPLATE' "default"
+		fi
+	fi
+	export BACKEND="$BACKEND_TEMPLATE"
+	$BIN/v-add-web-domain-backend "$user" "$domain" "$BACKEND_TEMPLATE" "$restart"
+	check_result $? "Backend error" > /dev/null
+fi
+
+# Preparing domain aliases
+# The default aliases are skipped when the package doesn't allow any alias
+if [ "$aliases" = 'none' ] || [ "$WEB_ALIASES" = '0' ]; then
+	ALIAS=''
+else
+	ALIAS="www.$domain"
+	if [ -z "$aliases" ]; then
+		# Check and skip www alias for subdomains.
+		IFS='.' read -r -a domain_elements <<< "$domain"
+		if [ "${#domain_elements[@]}" -gt 2 ]; then
+			is_valid_2_part_extension $domain
+			if [ $? -ne 0 ]; then
+				ALIAS=""
+			else
+				ALIAS="www.$domain"
+			fi
+		else
+			ALIAS="www.$domain"
+		fi
+	else
+		ALIAS="$aliases"
+	fi
+
+	if [ -n "$local_ip" ]; then
+		ip_alias=$(get_ip_alias "$domain")
+		if [ -n "$ip_alias" ]; then
+			ALIAS="$ALIAS,$ip_alias"
+		fi
+	fi
+fi
+
+# Preparing domain variables
+prepare_web_domain_values
+
+if [ -z "$WEB_TEMPLATE" ]; then
+	WEB_TEMPLATE='default'
+	update_user_value "$user" '$WEB_TEMPLATE' "default"
+fi
+
+# Adding web server config
+add_web_config "$WEB_SYSTEM" "$WEB_TEMPLATE.tpl"
+
+# Adding proxy config
+if [ -n "$PROXY_SYSTEM" ]; then
+	PROXY_EXT="$proxy_ext"
+	if [ -z "$proxy_ext" ]; then
+		# Code
+		PROXY_EXT="css,htm,html,js,mjs,json,xml"
+		# Image (from https://developer.mozilla.org/en-US/docs/Web/Media/Formats/Image_types)
+		PROXY_EXT="$PROXY_EXT,apng,avif,bmp,cur,gif,ico,jfif,jpg,jpeg,pjp,pjpeg,png,svg,tif,tiff,webp"
+		# Audio from (https://developer.mozilla.org/en-US/docs/Web/Media/Formats/Audio_codecs)
+		PROXY_EXT="$PROXY_EXT,aac,caf,flac,m4a,midi,mp3,ogg,opus,wav"
+		# Video (from https://developer.mozilla.org/en-US/docs/Web/Media/Formats/Video_codecs)
+		PROXY_EXT="$PROXY_EXT,3gp,av1,avi,m4v,mkv,mov,mpg,mpeg,mp4,mp4v,webm"
+		# Fonts
+		PROXY_EXT="$PROXY_EXT,otf,ttf,woff,woff2"
+		# Productivity
+		PROXY_EXT="$PROXY_EXT,doc,docx,odf,odp,ods,odt,pdf,ppt,pptx,rtf,xls,xlsx"
+		# Archive
+		PROXY_EXT="$PROXY_EXT,7z,bz2,gz,rar,tar,tgz,zip"
+		# Binaries
+		PROXY_EXT="$PROXY_EXT,apk,appx,bin,dmg,exe,img,iso,jar,msi"
+		# Other
+		PROXY_EXT="$PROXY_EXT,webmanifest"
+
+	fi
+	if [ -z "$PROXY_TEMPLATE" ]; then
+		PROXY_TEMPLATE='default'
+		update_user_value "$user" '$PROXY_TEMPLATE' "default"
+	fi
+
+	add_web_config "$PROXY_SYSTEM" "$PROXY_TEMPLATE.tpl"
+fi
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+# Increasing counters
+if [ -n "$local_ip" ]; then
+	increase_ip_value "$local_ip"
+fi
+if [ -n "$local_ipv6" ]; then
+	increase_ip_value "$local_ipv6"
+fi
+increase_user_value "$user" '$U_WEB_DOMAINS'
+increase_user_value "$user" '$U_WEB_ALIASES' "$alias_number"
+
+# Generating timestamp
+time_n_date=$(date +'%T %F')
+time=$(echo "$time_n_date" | cut -f 1 -d \ )
+date=$(echo "$time_n_date" | cut -f 2 -d \ )
+
+# Adding domain in web.conf
+echo "DOMAIN='$domain' IP='$ip' IP6='$local_ipv6' CUSTOM_DOCROOT='' ALIAS='$ALIAS' TPL='$WEB_TEMPLATE'\
+ SSL='no' SSL_FORCE='no' SSL_HOME='same' LETSENCRYPT='no' FTP_USER='' FTP_MD5=''\
+ BACKEND='$BACKEND_TEMPLATE' PROXY='$PROXY_TEMPLATE' PROXY_EXT='$PROXY_EXT'\
+ STATS='' STATS_USER='' STATS_CRYPT='' U_DISK='0' U_BANDWIDTH='0'\
+ SUSPENDED='no' TIME='$time' DATE='$date'" >> $USER_DATA/web.conf
+
+syshealth_repair_web_config
+
+# Restarting web server
+$BIN/v-restart-web "$restart"
+check_result $? "Web restart failed" > /dev/null
+
+# Restarting proxy server
+$BIN/v-restart-proxy "$restart"
+check_result $? "Proxy restart failed" > /dev/null
+
+# Logging
+$BIN/v-log-action "$user" "Info" "Web" "Added new web domain (Name: $domain)."
+log_event "$OK" "$ARGUMENTS"
+
+exit

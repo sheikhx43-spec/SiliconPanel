@@ -1,0 +1,190 @@
+#!/bin/bash
+# bin/v-list-web-domains
+# SiliconPanel
+# Modified by MD MAINUL HASAN / Silicon Empire Ltd on 24/12/2026 (GPLv3)
+# Derived from upstream Hestia Control Panel / VestaCP (original upstream copyright notices preserved)
+# info: list web domains
+# options: USER [FORMAT]
+#
+# example: v-list-web-domains alice
+#
+# This function to obtain the list of all user web domains.
+
+#----------------------------------------------------------#
+#                Variables & Functions                     #
+#----------------------------------------------------------#
+
+# Argument definition
+user=$1
+format=${2-shell}
+
+# Includes
+# shellcheck source=/etc/siliconpanel/siliconpanel.conf
+source /etc/siliconpanel/siliconpanel.conf
+# shellcheck source=/usr/local/siliconpanel/func/main.sh
+source $HESTIA/func/main.sh
+# load config file
+source_conf "$HESTIA/conf/siliconpanel.conf"
+
+# JSON list function
+json_list() {
+	"$HESTIA_PHP" -- \
+		"$USER_DATA/web.conf" \
+		"$HESTIA/func/object-parser.php" \
+		"$HESTIA_RESERVED_CONF_KEYS" \
+		"$HESTIA_OBJECT_KEY_EXCEPTIONS" \
+		"$HOMEDIR" \
+		"$user" << 'EOPHP'
+<?php
+
+declare(strict_types=1);
+
+[
+    $script,
+    $file,
+    $parser,
+    $reservedString,
+    $exceptionsString,
+    $homedir,
+    $user,
+] = $argv;
+
+require $parser;
+
+$records = parseObjectKvFile(
+    $file,
+    parseObjectKvList($reservedString),
+    parseObjectKvList($exceptionsString)
+);
+
+$output = [];
+
+foreach ($records as $record) {
+    $domain = $record['DOMAIN']
+        ?? objectParserFail('Missing DOMAIN in: ' . $file);
+
+    $customDocroot = $record['CUSTOM_DOCROOT'] ?? '';
+
+    $docroot = $customDocroot !== ''
+        ? $customDocroot
+        : rtrim($homedir, '/')
+            . '/'
+            . $user
+            . '/web/'
+            . $domain
+            . '/public_html/';
+
+    $output[$domain] = [
+        'IP' => $record['IP'] ?? '',
+        'IP6' => $record['IP6'] ?? '',
+        'DOCUMENT_ROOT' => $docroot,
+        'U_DISK' => $record['U_DISK'] ?? '',
+        'U_BANDWIDTH' => $record['U_BANDWIDTH'] ?? '',
+        'TPL' => $record['TPL'] ?? '',
+        'ALIAS' => $record['ALIAS'] ?? '',
+        'STATS' => $record['STATS'] ?? '',
+        'STATS_USER' => $record['STATS_USER'] ?? '',
+        'SSL' => $record['SSL'] ?? '',
+        'SSL_HOME' => $record['SSL_HOME'] ?? '',
+        'SSL_HTTP3' => ($record['SSL_HTTP3'] ?? '') !== '' ? $record['SSL_HTTP3'] : 'no',
+        'LETSENCRYPT' => $record['LETSENCRYPT'] ?? '',
+        'FTP_USER' => $record['FTP_USER'] ?? '',
+        'FTP_PATH' => $record['FTP_PATH'] ?? '',
+        'AUTH_USER' => $record['AUTH_USER'] ?? '',
+        'BACKEND' => $record['BACKEND'] ?? '',
+        'PROXY' => $record['PROXY'] ?? '',
+        'PROXY_EXT' => $record['PROXY_EXT'] ?? '',
+        'SUSPENDED' => $record['SUSPENDED'] ?? '',
+        'TIME' => $record['TIME'] ?? '',
+        'DATE' => $record['DATE'] ?? '',
+    ];
+}
+
+echo objectParserEncodeJson($output);
+EOPHP
+
+	check_result "$?" \
+		"Invalid object format in file: $USER_DATA/web.conf" \
+		"$E_INVALID"
+}
+
+# SHELL list function
+shell_list() {
+	IFS=$'\n'
+	echo "DOMAIN   IP   TPL   SSL   HTTP3   DISK   BW   SPND   DATE"
+	echo "------   --   ---   ---   -----   ----   --   ----   -----"
+	while read str; do
+		SSL_HTTP3=''
+		parse_object_kv_list "$str"
+		echo "$DOMAIN $IP $TPL $SSL ${SSL_HTTP3:-no} $U_DISK $U_BANDWIDTH $SUSPENDED $DATE"
+	done < <(cat $USER_DATA/web.conf)
+}
+
+# PLAIN list function
+plain_list() {
+	IFS=$'\n'
+	while read str; do
+		SSL_HTTP3=''
+		parse_object_kv_list "$str"
+		# Set correct document root path
+		if [ ! -z "$CUSTOM_DOCROOT" ]; then
+			DOCROOT="$CUSTOM_DOCROOT"
+		else
+			DOCROOT="$HOMEDIR/$user/web/$DOMAIN/public_html/"
+		fi
+		echo -ne "$DOMAIN\t$IP\t$IP6\t$DOCROOT\t$U_DISK\t$U_BANDWIDTH\t$TPL\t"
+		echo -ne "$ALIAS\t$STATS\t$STATS_USER\t$SSL\t$SSL_HOME\t$LETSENCRYPT\t"
+		echo -ne "$FTP_USER\t$FTP_PATH\t$AUTH_USER\t$BACKEND\t$PROXY\t"
+		echo -e "$PROXY_EXT\t$SUSPENDED\t$TIME\t$DATE\t${SSL_HTTP3:-no}"
+	done < <(cat $USER_DATA/web.conf)
+}
+
+# CSV list function
+csv_list() {
+	IFS=$'\n'
+	echo -n "DOMAIN,IP,IP6,DOCROOT,U_DISK,U_BANDWIDTH,TPL,ALIAS,STATS,STATS_USER,"
+	echo -n "SSL,SSL_HOME,LETSENCRYPT,FTP_USER,FTP_PATH,AUTH_USER,BACKEND,PROXY,"
+	echo "PROXY_EXT,SUSPENDED,TIME,DATE,SSL_HTTP3"
+	while read str; do
+		SSL_HTTP3=''
+		parse_object_kv_list "$str"
+		# Set correct document root path
+		if [ ! -z "$CUSTOM_DOCROOT" ]; then
+			DOCROOT="$CUSTOM_DOCROOT"
+		else
+			DOCROOT="$HOMEDIR/$user/web/$DOMAIN/public_html/"
+		fi
+		echo -n "$DOMAIN,$IP,$IP6,$DOCROOT,$U_DISK,$U_BANDWIDTH,$TPL,"
+		echo -n "\"$ALIAS\",$STATS,\"$STATS_USER\",$SSL,$SSL_HOME,$LETSENCRYPT,"
+		echo -n "\"$FTP_USER\",\"$FTP_PATH\",\"$AUTH_USER\",$BACKEND,$PROXY,"
+		echo "\"$PROXY_EXT\",$SUSPENDED,$TIME,$DATE,${SSL_HTTP3:-no}"
+	done < <(cat $USER_DATA/web.conf)
+}
+
+#----------------------------------------------------------#
+#                    Verifications                         #
+#----------------------------------------------------------#
+
+check_args '1' "$#" 'USER [FORMAT]'
+is_format_valid 'user'
+is_object_valid 'user' 'USER' "$user"
+
+#----------------------------------------------------------#
+#                       Action                             #
+#----------------------------------------------------------#
+
+# Listing data
+case $format in
+	json) json_list ;;
+	plain) plain_list ;;
+	csv) csv_list ;;
+	shell) shell_list ;;
+esac
+
+unset docroot
+
+#----------------------------------------------------------#
+#                       Hestia                             #
+#----------------------------------------------------------#
+
+exit
