@@ -1343,13 +1343,13 @@ async function startServer(): Promise<void> {
 		res.json({ ok: true, ...cliMeta(result.cli), state: await getFullPanelStateAsync(getActor(req)) });
 	});
 
-	// --- Real File Manager (On-Disk strictly confined to data/home/<username>) ---
+	// --- Real File Manager (On-Disk strictly confined to /home/<username> or data/home/<username>) ---
 	panel.get('/files', requireApiScope('admin'), (req, res) => {
 		const actor = getActor(req);
 		const dir = String(req.query.dir || `/home/${actor.username}`);
 		const result = listRealDirectory(dir, actor.username);
 		if (!result.ok) {
-			res.status(result.error.includes('blocked') ? 403 : 400).json(result);
+			res.status(result.statusCode || (result.error.includes('blocked') ? 403 : 400)).json({ ok: false, error: result.error });
 			return;
 		}
 		res.json(result);
@@ -1360,7 +1360,7 @@ async function startServer(): Promise<void> {
 		const target = String(req.query.path || '');
 		const result = readRealFile(target, actor.username);
 		if (!result.ok) {
-			res.status(result.error.includes('blocked') ? 403 : 400).json(result);
+			res.status(result.statusCode || (result.error.includes('blocked') ? 403 : 400)).json({ ok: false, error: result.error });
 			return;
 		}
 		res.json(result);
@@ -1371,35 +1371,44 @@ async function startServer(): Promise<void> {
 		const target = String(req.query.path || '');
 		const result = resolveDownloadableFile(target, actor.username);
 		if (!result.ok) {
-			res.status(result.error.includes('blocked') ? 403 : 404).json(result);
+			res.status(result.statusCode || (result.error.includes('blocked') ? 403 : 404)).json({ ok: false, error: result.error });
 			return;
 		}
 		res.download(result.resolved, result.name);
 	});
 
-	panel.post('/files/create', requireApiScope('admin'), (req, res) => {
-		const actor = getActor(req);
-		const targetDir = String(req.body?.dir || `/home/${actor.username}`);
-		const result = createRealEntry(
-			targetDir,
-			String(req.body?.name || ''),
-			req.body?.type === 'dir' ? 'dir' : 'file',
-			String(req.body?.content || ''),
-			actor.username,
-		);
-		if (!result.ok) {
-			res.status(result.error.includes('blocked') || result.error.includes('outside') ? 403 : 400).json(result);
-			return;
+	const handleFileCreate = async (req: Request, res: Response): Promise<void> => {
+		try {
+			const actor = getActor(req);
+			const targetDir = String(req.body?.dir || `/home/${actor.username}`);
+			const entryType = req.body?.type === 'dir' ? 'dir' : 'file';
+			const result = createRealEntry(
+				targetDir,
+				String(req.body?.name || ''),
+				entryType,
+				String(req.body?.content ?? ''),
+				actor.username,
+			);
+			if (!result.ok) {
+				res.status(result.statusCode).json({ ok: false, error: result.error });
+				return;
+			}
+			await applyTargetUserOwnership(result.resolvedPath, result.safeUser, result.userHome, false);
+			const listing = listRealDirectory(targetDir, actor.username);
+			res.json({ ok: true, virtualPath: result.virtualPath, listing: listing.ok ? listing : null });
+		} catch (err) {
+			const detail = err instanceof Error ? err.message : 'Unexpected filesystem error creating entry.';
+			res.status(500).json({ ok: false, error: detail });
 		}
-		const listing = listRealDirectory(targetDir, actor.username);
-		res.json({ ok: true, virtualPath: result.virtualPath, listing: listing.ok ? listing : null });
-	});
+	};
+
+	panel.post('/files/create', requireApiScope('admin'), handleFileCreate);
 
 	panel.put('/files/save', requireApiScope('admin'), (req, res) => {
 		const actor = getActor(req);
 		const result = saveRealFile(String(req.body?.path || ''), String(req.body?.content ?? ''), actor.username);
 		if (!result.ok) {
-			res.status(result.error.includes('blocked') ? 403 : 400).json(result);
+			res.status(result.statusCode || (result.error.includes('blocked') ? 403 : 400)).json({ ok: false, error: result.error });
 			return;
 		}
 		res.json({ ok: true, virtualPath: result.virtualPath });
@@ -1409,7 +1418,7 @@ async function startServer(): Promise<void> {
 		const actor = getActor(req);
 		const result = chmodRealEntry(String(req.body?.path || ''), String(req.body?.mode || ''), actor.username);
 		if (!result.ok) {
-			res.status(result.error.includes('blocked') ? 403 : 400).json(result);
+			res.status(result.statusCode || (result.error.includes('blocked') ? 403 : 400)).json({ ok: false, error: result.error });
 			return;
 		}
 		res.json({ ok: true, permissions: result.permissions });
@@ -1420,7 +1429,7 @@ async function startServer(): Promise<void> {
 		const targetDir = String(req.body?.dir || `/home/${actor.username}`);
 		const result = createArchiveInDir(targetDir, String(req.body?.name || 'archive'), actor.username);
 		if (!result.ok) {
-			res.status(result.error.includes('blocked') || result.error.includes('outside') ? 403 : 400).json(result);
+			res.status(result.statusCode || (result.error.includes('blocked') || result.error.includes('outside') ? 403 : 400)).json({ ok: false, error: result.error });
 			return;
 		}
 		const listing = listRealDirectory(targetDir, actor.username);
@@ -1711,7 +1720,7 @@ async function startServer(): Promise<void> {
 		const target = String(req.query.path || req.body?.path || '');
 		const result = deleteRealEntry(target, actor.username);
 		if (!result.ok) {
-			res.status(result.error.includes('blocked') ? 403 : 400).json(result);
+			res.status(result.statusCode || (result.error.includes('blocked') ? 403 : 400)).json({ ok: false, error: result.error });
 			return;
 		}
 		res.json({ ok: true, deleted: result.name });
@@ -2299,8 +2308,26 @@ async function startServer(): Promise<void> {
 	});
 
 	app.use('/api/panel', panel);
+	app.post('/api/files/create', requirePanelAuth, requireApiScope('admin'), handleFileCreate);
 	app.post('/api/files/upload', requirePanelAuth, requireApiScope('admin'), handleFileUpload);
 	app.post('/api/files/extract', requirePanelAuth, requireApiScope('admin'), handleFileExtract);
+
+	// Ensure all unexpected /api errors return structured JSON rather than HTML 500 pages
+	app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+		const status =
+			typeof (err as { status?: unknown })?.status === 'number' &&
+			(err as { status: number }).status >= 400 &&
+			(err as { status: number }).status < 600
+				? (err as { status: number }).status
+				: 500;
+		const message =
+			err instanceof Error && err.message
+				? err.message
+				: 'Unexpected server error while processing API request.';
+		if (!res.headersSent) {
+			res.status(status).json({ ok: false, error: message });
+		}
+	});
 
 	// ============================================================
 	// FRONTEND SERVING (VitePress Middleware in Dev / Dist in Prod)

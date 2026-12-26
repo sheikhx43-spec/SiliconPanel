@@ -54,6 +54,7 @@ import {
 import {
 	BACKUPS_ROOT,
 	chmodRealEntry,
+	createRealEntry,
 	deleteRealEntry,
 	ensureUserHomeDirectory,
 	extractRealArchive,
@@ -63,6 +64,7 @@ import {
 	inspectUnzipVerboseOutput,
 	isSupportedArchiveName,
 	listRealDirectory,
+	mapFsError,
 	readRealBackupArchive,
 	readRealFile,
 	removeRealBackupArchive,
@@ -1546,6 +1548,80 @@ test('File Manager upload sanitization, Zip-Slip defense, real unzip/tar extract
 	assert.match(nginxProxy, /client_max_body_size\s+100m;/);
 	assert.match(nginxProxy, /proxy_request_buffering\s+off;/);
 });
+
+test('Live Ubuntu 22.04 installer fixes, systemd /home write access, and File Manager Create New File error handling', () => {
+	const root = process.cwd();
+	const read = (rel: string) => fs.readFileSync(path.resolve(root, rel), 'utf8');
+
+	// 1. sp-install.sh includes all 3 live Ubuntu 22.04 fixes
+	const installer = read('install/sp-install.sh');
+	assert.match(installer, /chmod 0755 "\$SP_ROOT" "\$\{SP_ROOT\}\/bin"/);
+	assert.match(installer, /\/home\/admin\/\{web,mail,tmp,conf\}/);
+	assert.match(installer, /chown -R "\$\{SP_USER\}:\$\{SP_USER\}" "\$SP_APP_DIR" "\$SP_LOG_DIR" \/home\/admin/);
+	assert.match(installer, /touch "\$\{SP_LOG_DIR\}\/panel\.log"/);
+	assert.match(installer, /chmod 0640 "\$\{SP_LOG_DIR\}\/panel\.log"/);
+
+	// 2. siliconpanel.service keeps ProtectSystem=strict while allowing /home writes for File Manager
+	const unit = read('install/common/systemd/siliconpanel.service');
+	assert.match(unit, /^ProtectSystem=strict$/m);
+	assert.match(unit, /^ProtectHome=false$/m);
+	assert.match(unit, /^ReadWritePaths=.*\/home(\s|$)/m);
+
+	// 3. mapFsError maps OS error codes to clean HTTP statuses instead of unhandled 500
+	assert.equal(mapFsError(Object.assign(new Error('ro'), { code: 'EROFS' }), 'fallback').statusCode, 403);
+	assert.equal(mapFsError(Object.assign(new Error('perm'), { code: 'EACCES' }), 'fallback').statusCode, 403);
+	assert.equal(mapFsError(Object.assign(new Error('exists'), { code: 'EEXIST' }), 'fallback').statusCode, 409);
+	assert.equal(mapFsError(Object.assign(new Error('missing'), { code: 'ENOENT' }), 'fallback', { missingStatusCode: 400 }).statusCode, 400);
+
+	// 4. createRealEntry real disk behavior: create -> 409 duplicate -> 400 missing parent -> 403 /etc & dangling symlink
+	const testUser = 'createfiletest';
+	const userHome = ensureUserHomeDirectory(testUser);
+	const webDir = path.join(userHome, 'web');
+	const outsideDanglingTarget = path.resolve(os.tmpdir(), `sp-dangling-${Date.now()}.txt`);
+	try {
+		fs.mkdirSync(webDir, { recursive: true });
+
+		// Valid file creation inside /home/<user>/web
+		const created = createRealEntry(`/home/${testUser}/web`, 'index.html', 'file', '<h1>Hello Silicon</h1>', testUser);
+		assert.equal(created.ok, true);
+		if (created.ok) {
+			assert.equal(created.virtualPath, `/home/${testUser}/web/index.html`);
+			assert.equal(fs.readFileSync(path.join(webDir, 'index.html'), 'utf8'), '<h1>Hello Silicon</h1>');
+		}
+
+		// Duplicate file returns 409 Conflict
+		const dup = createRealEntry(`/home/${testUser}/web`, 'index.html', 'file', 'dup', testUser);
+		assert.equal(dup.ok, false);
+		if (!dup.ok) assert.equal(dup.statusCode, 409);
+
+		// Missing parent directory returns 400 cleanly (never throws 500)
+		const missingDir = createRealEntry(`/home/${testUser}/does-not-exist`, 'test.html', 'file', 'hi', testUser);
+		assert.equal(missingDir.ok, false);
+		if (!missingDir.ok) assert.equal(missingDir.statusCode, 400);
+
+		// Invalid filename returns 400
+		const badName = createRealEntry(`/home/${testUser}/web`, '../evil.html', 'file', 'hi', testUser);
+		assert.equal(badName.ok, false);
+		if (!badName.ok) assert.equal(badName.statusCode, 400);
+
+		// Absolute path outside /home/<user> returns 403
+		const outside = createRealEntry('/etc', 'pwn.txt', 'file', 'x', testUser);
+		assert.equal(outside.ok, false);
+		if (!outside.ok) assert.equal(outside.statusCode, 403);
+
+		// Dangling symlink target returns 403 and never writes outside home
+		const danglingLink = path.join(webDir, 'dangling.html');
+		fs.symlinkSync(outsideDanglingTarget, danglingLink);
+		const symCreate = createRealEntry(`/home/${testUser}/web`, 'dangling.html', 'file', 'pwn', testUser);
+		assert.equal(symCreate.ok, false);
+		if (!symCreate.ok) assert.equal(symCreate.statusCode, 403);
+		assert.equal(fs.existsSync(outsideDanglingTarget), false);
+	} finally {
+		fs.rmSync(userHome, { recursive: true, force: true });
+		fs.rmSync(outsideDanglingTarget, { force: true });
+	}
+});
+
 
 
 

@@ -51,7 +51,11 @@ export function getUserHomeRoot(username: string = 'admin'): string {
 export function ensureUserHomeDirectory(username: string = 'admin'): string {
 	const safeUser = validateSafeUsername(username) || 'admin';
 	const userHome = getUserHomeRoot(safeUser);
-	fs.mkdirSync(BACKUPS_ROOT, { recursive: true });
+	try {
+		fs.mkdirSync(BACKUPS_ROOT, { recursive: true });
+	} catch {
+		// Non-fatal during File Manager operations if backups directory is managed separately
+	}
 
 	// In live host mode, never fabricate fake domain folders inside /home/<user>.
 	if (isHostCliEnabled()) {
@@ -125,8 +129,62 @@ const MAX_GUNZIP_BYTES = 25 * 1024 * 1024;
 const MAX_RESTORE_FILES = 2000;
 const MAX_RESTORE_TOTAL_BYTES = 25 * 1024 * 1024;
 
+export type FsErrorStatus = 400 | 403 | 404 | 409 | 500;
+
 function isPathWithinRealRoot(realRoot: string, candidateReal: string): boolean {
 	return candidateReal === realRoot || candidateReal.startsWith(realRoot + path.sep);
+}
+
+function isOutsideVirtualHomeAbsolute(requestedPath: string, safeUser: string): boolean {
+	const raw = String(requestedPath || '').trim();
+	if (!raw || raw === '/') return false;
+	const virtualRoot = `/home/${safeUser}`;
+	if (raw.startsWith('/')) {
+		return raw !== virtualRoot && !raw.startsWith(`${virtualRoot}/`);
+	}
+	return false;
+}
+
+export function mapFsError(
+	err: unknown,
+	fallbackMessage: string,
+	options: { missingStatusCode?: 400 | 404 } = {},
+): { statusCode: FsErrorStatus; error: string } {
+	const code = (err as NodeJS.ErrnoException)?.code;
+	if (code === 'EACCES' || code === 'EPERM') {
+		return {
+			statusCode: 403,
+			error: 'Permission denied accessing the target path on disk. Verify directory ownership for the panel user.',
+		};
+	}
+	if (code === 'EROFS') {
+		return {
+			statusCode: 403,
+			error: 'Filesystem is mounted read-only for this path. Check systemd ProtectHome/ReadWritePaths configuration.',
+		};
+	}
+	if (code === 'EEXIST') {
+		return { statusCode: 409, error: 'Target file or folder already exists.' };
+	}
+	if (code === 'ENOENT') {
+		return {
+			statusCode: options.missingStatusCode ?? 404,
+			error: 'Target file or parent directory does not exist.',
+		};
+	}
+	if (code === 'ENOTDIR') {
+		return { statusCode: 400, error: 'Parent path is not a directory.' };
+	}
+	if (code === 'EISDIR') {
+		return { statusCode: 400, error: 'Target path is a directory.' };
+	}
+	if (code === 'EINVAL' || code === 'ENAMETOOLONG') {
+		return { statusCode: 400, error: 'Invalid file path or name.' };
+	}
+	if (code === 'ENOSPC' || code === 'EDQUOT') {
+		return { statusCode: 500, error: 'Insufficient disk space or quota exceeded.' };
+	}
+	return { statusCode: 500, error: fallbackMessage };
 }
 
 function assertNoSymlinkEscape(
@@ -201,59 +259,66 @@ export function listRealDirectory(
 	ok: true;
 	dir: string;
 	entries: RealFileEntry[];
-} | { ok: false; error: string } {
+} | { ok: false; error: string; statusCode?: FsErrorStatus } {
 	const safeUser = validateSafeUsername(username) || 'admin';
 	const userHome = ensureUserHomeDirectory(safeUser);
 	const virtualRoot = `/home/${safeUser}`;
+	if (isOutsideVirtualHomeAbsolute(requestedDir, safeUser)) {
+		return { ok: false, error: `Access outside ${virtualRoot} is blocked.`, statusCode: 403 };
+	}
 	const confined = confinePath(userHome, requestedDir || virtualRoot, safeUser);
-	if (!confined.ok) return confined;
+	if (!confined.ok) return { ok: false, error: confined.error, statusCode: 403 };
 
-	if (!fs.existsSync(confined.resolved)) {
-		if (confined.resolved === userHome) {
-			return { ok: true, dir: virtualRoot, entries: [] };
+	try {
+		if (!fs.existsSync(confined.resolved)) {
+			if (confined.resolved === userHome) {
+				return { ok: true, dir: virtualRoot, entries: [] };
+			}
+			return { ok: false, error: 'Directory does not exist.', statusCode: 404 };
 		}
-		return { ok: false, error: 'Directory does not exist.' };
-	}
-	if (!fs.statSync(confined.resolved).isDirectory()) {
-		return { ok: false, error: 'Directory does not exist.' };
-	}
-	const symCheck = assertNoSymlinkEscape(userHome, confined.resolved, { mustExist: true, allowRoot: true });
-	if (!symCheck.ok) return symCheck;
-
-	const virtualDir = toVirtualHomePath(userHome, confined.resolved, safeUser);
-	const dirents = fs.readdirSync(confined.resolved, { withFileTypes: true });
-	const entries: RealFileEntry[] = [];
-
-	for (const d of dirents) {
-		if (d.isSymbolicLink()) continue;
-		const full = path.join(confined.resolved, d.name);
-		try {
-			const stat = fs.lstatSync(full);
-			if (stat.isSymbolicLink()) continue;
-			const isDir = stat.isDirectory();
-			const virtualPath = virtualDir === virtualRoot ? `${virtualRoot}/${d.name}` : `${virtualDir}/${d.name}`;
-			entries.push({
-				id: Buffer.from(virtualPath, 'utf8').toString('base64url'),
-				name: d.name,
-				path: virtualPath,
-				dir: virtualDir,
-				type: isDir ? 'dir' : 'file',
-				permissions: formatOctalMode(stat.mode),
-				sizeBytes: isDir ? 0 : stat.size,
-				size: isDir ? '—' : formatBytes(stat.size),
-				modified: stat.mtime.toISOString().slice(0, 16).replace('T', ' '),
-			});
-		} catch {
-			// skip unreadable entry
+		if (!fs.statSync(confined.resolved).isDirectory()) {
+			return { ok: false, error: 'Target path is not a directory.', statusCode: 400 };
 		}
+		const symCheck = assertNoSymlinkEscape(userHome, confined.resolved, { mustExist: true, allowRoot: true });
+		if (!symCheck.ok) return { ok: false, error: symCheck.error, statusCode: 403 };
+
+		const virtualDir = toVirtualHomePath(userHome, confined.resolved, safeUser);
+		const dirents = fs.readdirSync(confined.resolved, { withFileTypes: true });
+		const entries: RealFileEntry[] = [];
+
+		for (const d of dirents) {
+			if (d.isSymbolicLink()) continue;
+			const full = path.join(confined.resolved, d.name);
+			try {
+				const stat = fs.lstatSync(full);
+				if (stat.isSymbolicLink()) continue;
+				const isDir = stat.isDirectory();
+				const virtualPath = virtualDir === virtualRoot ? `${virtualRoot}/${d.name}` : `${virtualDir}/${d.name}`;
+				entries.push({
+					id: Buffer.from(virtualPath, 'utf8').toString('base64url'),
+					name: d.name,
+					path: virtualPath,
+					dir: virtualDir,
+					type: isDir ? 'dir' : 'file',
+					permissions: formatOctalMode(stat.mode),
+					sizeBytes: isDir ? 0 : stat.size,
+					size: isDir ? '—' : formatBytes(stat.size),
+					modified: stat.mtime.toISOString().slice(0, 16).replace('T', ' '),
+				});
+			} catch {
+				// skip unreadable entry
+			}
+		}
+
+		entries.sort((a, b) => {
+			if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
+			return a.name.localeCompare(b.name);
+		});
+
+		return { ok: true, dir: virtualDir, entries };
+	} catch (err) {
+		return { ok: false, ...mapFsError(err, 'Failed to list directory.') };
 	}
-
-	entries.sort((a, b) => {
-		if (a.type !== b.type) return a.type === 'dir' ? -1 : 1;
-		return a.name.localeCompare(b.name);
-	});
-
-	return { ok: true, dir: virtualDir, entries };
 }
 
 export function readRealFile(
@@ -266,33 +331,40 @@ export function readRealFile(
 	content: string;
 	permissions: string;
 	sizeBytes: number;
-} | { ok: false; error: string } {
+} | { ok: false; error: string; statusCode?: FsErrorStatus } {
 	const safeUser = validateSafeUsername(username) || 'admin';
 	const userHome = ensureUserHomeDirectory(safeUser);
+	if (isOutsideVirtualHomeAbsolute(requestedPath, safeUser)) {
+		return { ok: false, error: `Access outside /home/${safeUser} is blocked.`, statusCode: 403 };
+	}
 	const confined = confinePath(userHome, requestedPath, safeUser);
-	if (!confined.ok) return confined;
+	if (!confined.ok) return { ok: false, error: confined.error, statusCode: 403 };
 
-	if (!fs.existsSync(confined.resolved)) {
-		return { ok: false, error: 'File not found.' };
+	try {
+		if (!fs.existsSync(confined.resolved)) {
+			return { ok: false, error: 'File not found.', statusCode: 404 };
+		}
+		const symCheck = assertNoSymlinkEscape(userHome, confined.resolved, { mustExist: true });
+		if (!symCheck.ok) return { ok: false, error: symCheck.error, statusCode: 403 };
+		const stat = fs.lstatSync(confined.resolved);
+		if (stat.isDirectory()) {
+			return { ok: false, error: 'Cannot read a directory as text.', statusCode: 400 };
+		}
+		if (stat.size > 2 * 1024 * 1024) {
+			return { ok: false, error: 'File exceeds 2 MB inline editor limit. Use Download instead.', statusCode: 400 };
+		}
+		const content = fs.readFileSync(confined.resolved, 'utf8');
+		return {
+			ok: true,
+			path: toVirtualHomePath(userHome, confined.resolved, safeUser),
+			name: path.basename(confined.resolved),
+			content,
+			permissions: formatOctalMode(stat.mode),
+			sizeBytes: stat.size,
+		};
+	} catch (err) {
+		return { ok: false, ...mapFsError(err, 'Failed to read file.') };
 	}
-	const symCheck = assertNoSymlinkEscape(userHome, confined.resolved, { mustExist: true });
-	if (!symCheck.ok) return symCheck;
-	const stat = fs.lstatSync(confined.resolved);
-	if (stat.isDirectory()) {
-		return { ok: false, error: 'Cannot read a directory as text.' };
-	}
-	if (stat.size > 2 * 1024 * 1024) {
-		return { ok: false, error: 'File exceeds 2 MB inline editor limit. Use Download instead.' };
-	}
-	const content = fs.readFileSync(confined.resolved, 'utf8');
-	return {
-		ok: true,
-		path: toVirtualHomePath(userHome, confined.resolved, safeUser),
-		name: path.basename(confined.resolved),
-		content,
-		permissions: formatOctalMode(stat.mode),
-		sizeBytes: stat.size,
-	};
 }
 
 export function createRealEntry(
@@ -301,90 +373,182 @@ export function createRealEntry(
 	type: 'file' | 'dir',
 	content: string = '',
 	username: string = 'admin',
-): { ok: true; virtualPath: string } | { ok: false; error: string } {
+):
+	| { ok: true; virtualPath: string; resolvedPath: string; userHome: string; safeUser: string }
+	| { ok: false; error: string; statusCode: FsErrorStatus } {
 	const safeUser = validateSafeUsername(username) || 'admin';
 	const userHome = ensureUserHomeDirectory(safeUser);
-	if (!validateSafeName(name)) {
-		return { ok: false, error: 'Invalid file or folder name.' };
+	const cleanName = String(name || '').trim();
+	if (!validateSafeName(cleanName)) {
+		return { ok: false, error: 'Invalid file or folder name.', statusCode: 400 };
 	}
-	const dirCheck = confinePath(userHome, dir || `/home/${safeUser}`, safeUser);
-	if (!dirCheck.ok) return dirCheck;
-
-	const target = path.resolve(dirCheck.resolved, name.trim());
-	if (!target.startsWith(userHome + path.sep)) {
-		return { ok: false, error: 'Target path outside home directory.' };
+	const virtualRoot = `/home/${safeUser}`;
+	const requestedDir = String(dir || '').trim() || virtualRoot;
+	if (isOutsideVirtualHomeAbsolute(requestedDir, safeUser)) {
+		return { ok: false, error: `Access outside ${virtualRoot} is blocked.`, statusCode: 403 };
 	}
-	const symCheck = assertNoSymlinkEscape(userHome, target, { mustExist: false });
-	if (!symCheck.ok) return symCheck;
-	if (fs.existsSync(target)) {
-		return { ok: false, error: `"${name.trim()}" already exists in this directory.` };
+	const dirCheck = confinePath(userHome, requestedDir, safeUser);
+	if (!dirCheck.ok) {
+		return { ok: false, error: dirCheck.error, statusCode: 403 };
 	}
 
-	if (type === 'dir') {
-		fs.mkdirSync(target, { recursive: true });
-	} else {
-		fs.writeFileSync(target, String(content ?? ''), 'utf8');
+	// Verify parent directory exists, is not a symlink, and is confined inside realHome
+	let parentStat: fs.Stats;
+	try {
+		parentStat = fs.lstatSync(dirCheck.resolved);
+	} catch (err) {
+		const code = (err as NodeJS.ErrnoException)?.code;
+		if (code === 'ENOENT') {
+			return {
+				ok: false,
+				error: `Target directory "${requestedDir}" does not exist.`,
+				statusCode: 400,
+			};
+		}
+		return { ok: false, ...mapFsError(err, 'Unable to access target directory.', { missingStatusCode: 400 }) };
 	}
-	return { ok: true, virtualPath: toVirtualHomePath(userHome, target, safeUser) };
+	if (parentStat.isSymbolicLink()) {
+		return { ok: false, error: 'Symbolic links are blocked for tenant security.', statusCode: 403 };
+	}
+	if (!parentStat.isDirectory()) {
+		return { ok: false, error: 'Target parent path is not a directory.', statusCode: 400 };
+	}
+
+	const dirSymCheck = assertNoSymlinkEscape(userHome, dirCheck.resolved, { mustExist: true, allowRoot: true });
+	if (!dirSymCheck.ok) {
+		return { ok: false, error: dirSymCheck.error, statusCode: 403 };
+	}
+
+	let realHome: string;
+	try {
+		realHome = fs.realpathSync(userHome);
+	} catch (err) {
+		return { ok: false, ...mapFsError(err, 'Home directory unavailable.') };
+	}
+
+	const target = path.resolve(dirSymCheck.realTarget, cleanName);
+	if (!target.startsWith(dirSymCheck.realTarget + path.sep) || !target.startsWith(realHome + path.sep)) {
+		return { ok: false, error: 'Target path outside home directory.', statusCode: 403 };
+	}
+
+	// Use lstatSync to catch both existing entries and dangling symlinks
+	try {
+		const existingStat = fs.lstatSync(target);
+		if (existingStat.isSymbolicLink()) {
+			return { ok: false, error: 'Symbolic links are blocked for tenant security.', statusCode: 403 };
+		}
+		return {
+			ok: false,
+			error: `"${cleanName}" already exists in this directory.`,
+			statusCode: 409,
+		};
+	} catch (err) {
+		const code = (err as NodeJS.ErrnoException)?.code;
+		if (code !== 'ENOENT') {
+			return { ok: false, ...mapFsError(err, 'Unable to inspect target path.') };
+		}
+	}
+
+	try {
+		if (type === 'dir') {
+			fs.mkdirSync(target, { recursive: false, mode: 0o755 });
+		} else {
+			fs.writeFileSync(target, String(content ?? ''), { encoding: 'utf8', mode: 0o644, flag: 'wx' });
+		}
+	} catch (err) {
+		return { ok: false, ...mapFsError(err, `Failed to create ${type === 'dir' ? 'folder' : 'file'} "${cleanName}".`, { missingStatusCode: 400 }) };
+	}
+
+	return {
+		ok: true,
+		virtualPath: toVirtualHomePath(realHome, target, safeUser),
+		resolvedPath: target,
+		userHome: realHome,
+		safeUser,
+	};
 }
 
 export function saveRealFile(
 	requestedPath: string,
 	content: string,
 	username: string = 'admin',
-): { ok: true; virtualPath: string } | { ok: false; error: string } {
+): { ok: true; virtualPath: string } | { ok: false; error: string; statusCode?: FsErrorStatus } {
 	const safeUser = validateSafeUsername(username) || 'admin';
 	const userHome = ensureUserHomeDirectory(safeUser);
-	const confined = confinePath(userHome, requestedPath, safeUser);
-	if (!confined.ok) return confined;
-	const symCheck = assertNoSymlinkEscape(userHome, confined.resolved, { mustExist: true });
-	if (!symCheck.ok) return symCheck;
-	if (fs.lstatSync(confined.resolved).isDirectory()) {
-		return { ok: false, error: 'Target file does not exist.' };
+	if (isOutsideVirtualHomeAbsolute(requestedPath, safeUser)) {
+		return { ok: false, error: `Access outside /home/${safeUser} is blocked.`, statusCode: 403 };
 	}
-	fs.writeFileSync(confined.resolved, String(content ?? ''), 'utf8');
-	return { ok: true, virtualPath: toVirtualHomePath(userHome, confined.resolved, safeUser) };
+	const confined = confinePath(userHome, requestedPath, safeUser);
+	if (!confined.ok) return { ok: false, error: confined.error, statusCode: 403 };
+	const symCheck = assertNoSymlinkEscape(userHome, confined.resolved, { mustExist: true });
+	if (!symCheck.ok) {
+		const code = symCheck.error.includes('not found') ? 404 : 403;
+		return { ok: false, error: symCheck.error, statusCode: code };
+	}
+	try {
+		if (fs.lstatSync(confined.resolved).isDirectory()) {
+			return { ok: false, error: 'Cannot save text content to a directory.', statusCode: 400 };
+		}
+		fs.writeFileSync(confined.resolved, String(content ?? ''), 'utf8');
+		return { ok: true, virtualPath: toVirtualHomePath(userHome, confined.resolved, safeUser) };
+	} catch (err) {
+		return { ok: false, ...mapFsError(err, 'Failed to save file.') };
+	}
 }
 
 export function chmodRealEntry(
 	requestedPath: string,
 	modeStr: string,
 	username: string = 'admin',
-): { ok: true; permissions: string } | { ok: false; error: string } {
+): { ok: true; permissions: string } | { ok: false; error: string; statusCode?: FsErrorStatus } {
 	const safeUser = validateSafeUsername(username) || 'admin';
 	const userHome = ensureUserHomeDirectory(safeUser);
 	const mode = validateChmodMode(modeStr);
 	if (mode === null) {
-		return { ok: false, error: 'Enter a valid octal permission mode (e.g. 0644 or 0755).' };
+		return { ok: false, error: 'Enter a valid octal permission mode (e.g. 0644 or 0755).', statusCode: 400 };
+	}
+	if (isOutsideVirtualHomeAbsolute(requestedPath, safeUser)) {
+		return { ok: false, error: `Access outside /home/${safeUser} is blocked.`, statusCode: 403 };
 	}
 	const confined = confinePath(userHome, requestedPath, safeUser);
-	if (!confined.ok) return confined;
+	if (!confined.ok) return { ok: false, error: confined.error, statusCode: 403 };
 	if (confined.resolved === userHome) {
-		return { ok: false, error: 'Cannot modify permissions on the home root directory.' };
+		return { ok: false, error: 'Cannot modify permissions on the home root directory.', statusCode: 403 };
 	}
 	const symCheck = assertNoSymlinkEscape(userHome, confined.resolved, { mustExist: true });
-	if (!symCheck.ok) return symCheck;
-	fs.chmodSync(confined.resolved, mode);
-	const stat = fs.lstatSync(confined.resolved);
-	return { ok: true, permissions: formatOctalMode(stat.mode) };
+	if (!symCheck.ok) return { ok: false, error: symCheck.error, statusCode: 403 };
+	try {
+		fs.chmodSync(confined.resolved, mode);
+		const stat = fs.lstatSync(confined.resolved);
+		return { ok: true, permissions: formatOctalMode(stat.mode) };
+	} catch (err) {
+		return { ok: false, ...mapFsError(err, 'Failed to update permissions.') };
+	}
 }
 
 export function deleteRealEntry(
 	requestedPath: string,
 	username: string = 'admin',
-): { ok: true; name: string } | { ok: false; error: string } {
+): { ok: true; name: string } | { ok: false; error: string; statusCode?: FsErrorStatus } {
 	const safeUser = validateSafeUsername(username) || 'admin';
 	const userHome = ensureUserHomeDirectory(safeUser);
+	if (isOutsideVirtualHomeAbsolute(requestedPath, safeUser)) {
+		return { ok: false, error: `Access outside /home/${safeUser} is blocked.`, statusCode: 403 };
+	}
 	const confined = confinePath(userHome, requestedPath, safeUser);
-	if (!confined.ok) return confined;
+	if (!confined.ok) return { ok: false, error: confined.error, statusCode: 403 };
 	if (confined.resolved === userHome) {
-		return { ok: false, error: 'Cannot delete the home root directory.' };
+		return { ok: false, error: 'Cannot delete the home root directory.', statusCode: 403 };
 	}
 	const symCheck = assertNoSymlinkEscape(userHome, confined.resolved, { mustExist: true });
-	if (!symCheck.ok) return symCheck;
-	const name = path.basename(confined.resolved);
-	fs.rmSync(confined.resolved, { recursive: true, force: true });
-	return { ok: true, name };
+	if (!symCheck.ok) return { ok: false, error: symCheck.error, statusCode: 403 };
+	try {
+		const name = path.basename(confined.resolved);
+		fs.rmSync(confined.resolved, { recursive: true, force: true });
+		return { ok: true, name };
+	} catch (err) {
+		return { ok: false, ...mapFsError(err, 'Failed to delete entry.') };
+	}
 }
 
 export function resolveDownloadableFile(
@@ -394,17 +558,27 @@ export function resolveDownloadableFile(
 	ok: true;
 	resolved: string;
 	name: string;
-} | { ok: false; error: string } {
+} | { ok: false; error: string; statusCode?: FsErrorStatus } {
 	const safeUser = validateSafeUsername(username) || 'admin';
 	const userHome = ensureUserHomeDirectory(safeUser);
-	const confined = confinePath(userHome, requestedPath, safeUser);
-	if (!confined.ok) return confined;
-	const symCheck = assertNoSymlinkEscape(userHome, confined.resolved, { mustExist: true });
-	if (!symCheck.ok) return symCheck;
-	if (fs.lstatSync(confined.resolved).isDirectory()) {
-		return { ok: false, error: 'File not found.' };
+	if (isOutsideVirtualHomeAbsolute(requestedPath, safeUser)) {
+		return { ok: false, error: `Access outside /home/${safeUser} is blocked.`, statusCode: 403 };
 	}
-	return { ok: true, resolved: confined.resolved, name: path.basename(confined.resolved) };
+	const confined = confinePath(userHome, requestedPath, safeUser);
+	if (!confined.ok) return { ok: false, error: confined.error, statusCode: 403 };
+	const symCheck = assertNoSymlinkEscape(userHome, confined.resolved, { mustExist: true });
+	if (!symCheck.ok) {
+		const code = symCheck.error.includes('not found') ? 404 : 403;
+		return { ok: false, error: symCheck.error, statusCode: code };
+	}
+	try {
+		if (fs.lstatSync(confined.resolved).isDirectory()) {
+			return { ok: false, error: 'File not found.', statusCode: 404 };
+		}
+		return { ok: true, resolved: confined.resolved, name: path.basename(confined.resolved) };
+	} catch (err) {
+		return { ok: false, ...mapFsError(err, 'File not found.') };
+	}
 }
 
 function collectDirectorySnapshot(dirPath: string, basePath: string): Record<string, string> {
@@ -431,29 +605,36 @@ export function createArchiveInDir(
 	dir: string,
 	archiveName: string,
 	username: string = 'admin',
-): { ok: true; filename: string; size: string } | { ok: false; error: string } {
+): { ok: true; filename: string; size: string } | { ok: false; error: string; statusCode?: FsErrorStatus } {
 	const safeUser = validateSafeUsername(username) || 'admin';
 	const userHome = ensureUserHomeDirectory(safeUser);
 	const cleanName = String(archiveName || '').trim().replace(/[^a-zA-Z0-9._-]/g, '');
-	if (!cleanName) return { ok: false, error: 'Provide a valid archive name.' };
+	if (!cleanName) return { ok: false, error: 'Provide a valid archive name.', statusCode: 400 };
 	const finalName = cleanName.endsWith('.json.gz') ? cleanName : `${cleanName}.json.gz`;
+	if (isOutsideVirtualHomeAbsolute(dir || `/home/${safeUser}`, safeUser)) {
+		return { ok: false, error: `Access outside /home/${safeUser} is blocked.`, statusCode: 403 };
+	}
 	const dirCheck = confinePath(userHome, dir || `/home/${safeUser}`, safeUser);
-	if (!dirCheck.ok) return dirCheck;
+	if (!dirCheck.ok) return { ok: false, error: dirCheck.error, statusCode: 403 };
 
 	const targetPath = path.resolve(dirCheck.resolved, finalName);
 	if (!targetPath.startsWith(userHome + path.sep)) {
-		return { ok: false, error: 'Archive target outside home directory.' };
+		return { ok: false, error: 'Archive target outside home directory.', statusCode: 403 };
 	}
-	const files = collectDirectorySnapshot(dirCheck.resolved, dirCheck.resolved);
-	const payload = JSON.stringify({
-		format: 'silicon-panel-archive-v1',
-		createdAt: new Date().toISOString(),
-		sourceDir: toVirtualHomePath(userHome, dirCheck.resolved, safeUser),
-		files,
-	});
-	const gz = zlib.gzipSync(Buffer.from(payload, 'utf8'));
-	fs.writeFileSync(targetPath, gz);
-	return { ok: true, filename: finalName, size: formatBytes(gz.length) };
+	try {
+		const files = collectDirectorySnapshot(dirCheck.resolved, dirCheck.resolved);
+		const payload = JSON.stringify({
+			format: 'silicon-panel-archive-v1',
+			createdAt: new Date().toISOString(),
+			sourceDir: toVirtualHomePath(userHome, dirCheck.resolved, safeUser),
+			files,
+		});
+		const gz = zlib.gzipSync(Buffer.from(payload, 'utf8'));
+		fs.writeFileSync(targetPath, gz);
+		return { ok: true, filename: finalName, size: formatBytes(gz.length) };
+	} catch (err) {
+		return { ok: false, ...mapFsError(err, 'Failed to create archive.') };
+	}
 }
 
 export function writeRealBackupArchive(
@@ -715,16 +896,6 @@ export function inspectTarVerboseOutput(stdout: string): {
 		}
 	}
 	return { hasUnsafeEntryType, totalUncompressedBytes };
-}
-
-function isOutsideVirtualHomeAbsolute(requestedPath: string, safeUser: string): boolean {
-	const raw = String(requestedPath || '').trim();
-	if (!raw || raw === '/') return false;
-	const virtualRoot = `/home/${safeUser}`;
-	if (raw.startsWith('/')) {
-		return raw !== virtualRoot && !raw.startsWith(`${virtualRoot}/`);
-	}
-	return false;
 }
 
 export function resolveUploadDirectory(

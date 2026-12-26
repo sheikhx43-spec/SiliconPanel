@@ -1,5 +1,11 @@
+# install/common/systemd/siliconpanel.service
 # Silicon Panel — Hardened Low-RAM Systemd Service Unit
-# Powered by Silicon Empire Ltd · Authored by Md Mainul Hasan · GPLv3
+# Created by MD MAINUL HASAN on 25/12/2026.
+# Copyright (c) 2026 Silicon Empire Ltd. All rights reserved.
+# Website: https://siliconempire.co.uk/
+# Privacy Policy: https://siliconempire.co.uk/privacy%20policy/
+# Support: https://siliconempire.co.uk/support/
+# License: GPLv3
 #
 # Target: 512MB–1GB RAM VPS instances
 # Runs the Node.js API + Vue frontend under an unprivileged `siliconpanel` user
@@ -40,7 +46,7 @@ LimitNOFILE=4096
 # Note: NoNewPrivileges is left false so the allowlisted sudoers rules in
 # /etc/sudoers.d/siliconpanel can execute /usr/local/siliconpanel/bin/sp-* scripts.
 ProtectSystem=strict
-ProtectHome=read-only
+ProtectHome=false
 PrivateTmp=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
@@ -49,7 +55,7 @@ RestrictRealtime=true
 RestrictNamespaces=true
 LockPersonality=true
 UMask=0027
-ReadWritePaths=/opt/siliconpanel/data /var/log/siliconpanel
+ReadWritePaths=/opt/siliconpanel/data /var/log/siliconpanel /home
 
 StandardOutput=journal
 StandardError=journal

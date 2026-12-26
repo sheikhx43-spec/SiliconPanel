@@ -151,7 +151,7 @@ export const apiChmodFile = (filePath, mode) =>
 export const apiArchiveDir = (dir, name) =>
 	requestJson('/api/panel/files/archive', { method: 'POST', body: JSON.stringify({ dir, name }) });
 export const apiExtractArchive = (filePath, targetDir = '', currentDir = '') =>
-	requestJson('/api/panel/files/extract', {
+	requestJson('/api/files/extract', {
 		method: 'POST',
 		body: JSON.stringify({
 			path: filePath,

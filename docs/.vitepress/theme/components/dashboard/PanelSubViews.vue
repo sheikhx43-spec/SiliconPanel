@@ -55,6 +55,15 @@
 					<button type="button" class="sp-btn sp-btn-ghost" @click="triggerArchiveDir">
 						<i class="fa-solid fa-file-zipper" aria-hidden="true"></i> Archive Folder
 					</button>
+					<button
+						type="button"
+						class="sp-btn sp-btn-ghost"
+						data-testid="toolbar-extract-btn"
+						:disabled="Boolean(extractingFilePath)"
+						@click="openToolbarExtractModal"
+					>
+						<i class="fa-solid fa-box-open" aria-hidden="true"></i> Extract / Unzip
+					</button>
 					<button type="button" class="sp-btn sp-btn-ghost" @click="$emit('open-modal', 'new-folder')">
 						<i class="fa-solid fa-folder-plus" aria-hidden="true"></i> New Folder
 					</button>
@@ -278,6 +287,90 @@
 						</tr>
 					</tbody>
 				</table>
+			</div>
+
+			<!-- Extract / Unzip Modal (Toolbar Picker) -->
+			<div
+				v-if="showExtractModal"
+				class="sp-modal-backdrop"
+				role="dialog"
+				aria-modal="true"
+				aria-labelledby="sp-extract-modal-title"
+				data-testid="extract-modal"
+				@click.self="closeToolbarExtractModal"
+			>
+				<div class="sp-modal">
+					<div class="sp-modal-header">
+						<h2 id="sp-extract-modal-title" class="sp-modal-title">Extract / Unzip Archive</h2>
+						<button
+							type="button"
+							class="sp-icon-btn"
+							aria-label="Close extract dialog"
+							@click="closeToolbarExtractModal"
+						>
+							<i class="fa-solid fa-xmark" aria-hidden="true"></i>
+						</button>
+					</div>
+					<form class="sp-form-grid" @submit.prevent="submitToolbarExtract">
+						<div v-if="extractableArchives.length > 0" class="sp-field">
+							<label for="sp-extract-select">Archives in {{ activeDir }}</label>
+							<select
+								id="sp-extract-select"
+								v-model="extractModalSource"
+								class="sp-input sp-mono"
+								data-testid="extract-modal-select"
+							>
+								<option v-for="arch in extractableArchives" :key="arch.path" :value="arch.path">
+									{{ arch.name }} ({{ arch.size }})
+								</option>
+							</select>
+						</div>
+						<p v-else class="sp-view-sub" style="margin: 0; font-size: 12.5px;">
+							No <code>.zip</code>, <code>.tar</code>, <code>.tar.gz</code>, or <code>.tgz</code> archives found in
+							<span class="sp-mono">{{ activeDir }}</span>. Upload an archive or enter its path below.
+						</p>
+						<div class="sp-field">
+							<label for="sp-extract-source">Archive Path (.zip, .tar, .tar.gz, .tgz)</label>
+							<input
+								id="sp-extract-source"
+								v-model="extractModalSource"
+								type="text"
+								class="sp-input sp-mono"
+								:placeholder="`${activeDir}/archive.zip`"
+								data-testid="extract-modal-source-input"
+								required
+							/>
+						</div>
+						<div class="sp-field">
+							<label for="sp-extract-dest">Extract Into Directory</label>
+							<input
+								id="sp-extract-dest"
+								v-model="extractModalDest"
+								type="text"
+								class="sp-input sp-mono"
+								:placeholder="activeDir"
+								data-testid="extract-modal-dest-input"
+								required
+							/>
+						</div>
+						<p class="sp-view-sub" style="margin: 0; font-size: 12px;">
+							Archives are pre-scanned for Zip-Slip path traversal and symbolic links before extraction.
+						</p>
+						<div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px;">
+							<button type="button" class="sp-btn sp-btn-ghost" @click="closeToolbarExtractModal">
+								Cancel
+							</button>
+							<button
+								type="submit"
+								class="sp-btn sp-btn-primary"
+								data-testid="extract-modal-confirm-btn"
+								:disabled="Boolean(extractingFilePath) || !extractModalSource.trim()"
+							>
+								{{ extractingFilePath ? 'Extracting...' : 'Extract Archive' }}
+							</button>
+						</div>
+					</form>
+				</div>
 			</div>
 		</section>
 
@@ -1093,6 +1186,9 @@ const chmodTarget = ref(null);
 const chmodMode = ref('0644');
 const extractTarget = ref(null);
 const extractDestDir = ref('');
+const showExtractModal = ref(false);
+const extractModalSource = ref('');
+const extractModalDest = ref('');
 const uploadInputRef = ref(null);
 const isDraggingFiles = ref(false);
 let dragCounter = 0;
@@ -1116,6 +1212,9 @@ const sshForm = reactive({
 
 const homeRoot = computed(() => props.userHomeDir || HOME_DIRECTORY);
 const activeDir = computed(() => props.currentDir || homeRoot.value);
+const extractableArchives = computed(() =>
+	(props.realFiles || []).filter((f) => f.type === 'file' && isExtractableArchive(f.name)),
+);
 
 const memoryPct = computed(() => {
 	const total = Number(props.state.memoryTotalGb) || 1;
@@ -1209,6 +1308,7 @@ function isExtractableArchive(filename) {
 
 function openExtract(file) {
 	chmodTarget.value = null;
+	showExtractModal.value = false;
 	extractTarget.value = file;
 	extractDestDir.value = activeDir.value;
 }
@@ -1219,6 +1319,33 @@ function submitExtract() {
 	const targetDir = rawDest.startsWith('/') ? rawDest : `${activeDir.value.replace(/\/$/, '')}/${rawDest}`;
 	emit('extract-file', { path: extractTarget.value.path, targetDir });
 	extractTarget.value = null;
+}
+
+function openToolbarExtractModal() {
+	chmodTarget.value = null;
+	extractTarget.value = null;
+	const firstArchive = extractableArchives.value[0];
+	extractModalSource.value = firstArchive ? firstArchive.path : '';
+	extractModalDest.value = activeDir.value;
+	showExtractModal.value = true;
+}
+
+function closeToolbarExtractModal() {
+	showExtractModal.value = false;
+}
+
+function submitToolbarExtract() {
+	const rawSrc = String(extractModalSource.value || '').trim();
+	if (!rawSrc) return;
+	const sourcePath = rawSrc.startsWith('/') ? rawSrc : `${activeDir.value.replace(/\/$/, '')}/${rawSrc}`;
+	const rawDest = String(extractModalDest.value || '').trim();
+	const targetDir = rawDest
+		? rawDest.startsWith('/')
+			? rawDest
+			: `${activeDir.value.replace(/\/$/, '')}/${rawDest}`
+		: activeDir.value;
+	showExtractModal.value = false;
+	emit('extract-file', { path: sourcePath, targetDir });
 }
 
 function triggerUploadPicker() {

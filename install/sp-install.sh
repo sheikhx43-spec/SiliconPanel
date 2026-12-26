@@ -275,9 +275,14 @@ setup_user_and_dirs() {
 	fi
 	mkdir -p "$SP_APP_DIR" "$SP_APP_DIR/data" \
 		"$SP_ROOT"/{bin,func,install,ssl,conf,data/users,data/packages,data/firewall,data/ips,log,web} \
-		"$SP_ETC" "$SP_LOG_DIR" "$SP_BACKUP_DIR/releases"
-	chown -R "${SP_USER}:${SP_USER}" "$SP_APP_DIR" "$SP_LOG_DIR"
+		"$SP_ETC" "$SP_LOG_DIR" "$SP_BACKUP_DIR/releases" \
+		/home/admin/{web,mail,tmp,conf}
+	touch "${SP_LOG_DIR}/panel.log"
+	chown -R "${SP_USER}:${SP_USER}" "$SP_APP_DIR" "$SP_LOG_DIR" /home/admin
+	chmod 0755 "$SP_ROOT" "${SP_ROOT}/bin" "${SP_ROOT}/func" "${SP_ROOT}/install" \
+		/home/admin /home/admin/web /home/admin/mail /home/admin/tmp /home/admin/conf
 	chmod 0750 "$SP_ETC" "$SP_APP_DIR/data" "$SP_LOG_DIR"
+	chmod 0640 "${SP_LOG_DIR}/panel.log"
 }
 
 deploy_application() {
@@ -313,6 +318,7 @@ deploy_application() {
 	rsync -a --delete "${SP_APP_DIR}/bin/" "${SP_ROOT}/bin/"
 	rsync -a --delete "${SP_APP_DIR}/func/" "${SP_ROOT}/func/"
 	rsync -a --delete "${SP_APP_DIR}/install/" "${SP_ROOT}/install/"
+	chmod 0755 "$SP_ROOT" "${SP_ROOT}/bin" "${SP_ROOT}/func" "${SP_ROOT}/install"
 	chmod 0755 "${SP_ROOT}/bin/"* "${SP_ROOT}/install/"*.sh 2>/dev/null || true
 
 	# Create sp-* symlinks for every v-* script (preserving native sp-* scripts such as sp-update-sys)
@@ -573,6 +579,12 @@ install_optional_modules() {
 			ufw allow 53/udp >/dev/null 2>&1 || true
 		fi
 		ufw --force enable >/dev/null 2>&1 || true
+		# Ensure Fail2Ban logpath exists before enabling siliconpanel-auth jail
+		mkdir -p "$SP_LOG_DIR"
+		touch "${SP_LOG_DIR}/panel.log"
+		chown -R "${SP_USER}:${SP_USER}" "$SP_LOG_DIR"
+		chmod 0750 "$SP_LOG_DIR"
+		chmod 0640 "${SP_LOG_DIR}/panel.log"
 		systemctl enable --now fail2ban || true
 	fi
 }
