@@ -150,6 +150,68 @@ export const apiChmodFile = (filePath, mode) =>
 	requestJson('/api/panel/files/chmod', { method: 'POST', body: JSON.stringify({ path: filePath, mode }) });
 export const apiArchiveDir = (dir, name) =>
 	requestJson('/api/panel/files/archive', { method: 'POST', body: JSON.stringify({ dir, name }) });
+export const apiExtractArchive = (filePath, targetDir = '', currentDir = '') =>
+	requestJson('/api/panel/files/extract', {
+		method: 'POST',
+		body: JSON.stringify({
+			path: filePath,
+			...(targetDir ? { targetDir } : {}),
+			...(currentDir ? { currentDir } : {}),
+		}),
+	});
+export function apiUploadFiles(dir, files, onProgress = null) {
+	return new Promise((resolve) => {
+		const list = Array.from(files || []);
+		if (list.length === 0) {
+			resolve({ ok: false, status: 400, error: 'Please select at least one file to upload.' });
+			return;
+		}
+		const formData = new FormData();
+		formData.append('dir', dir || '/home/admin');
+		for (const file of list) {
+			formData.append('files', file, file.name);
+		}
+		const xhr = new XMLHttpRequest();
+		xhr.open('POST', `/api/panel/files/upload?dir=${encodeURIComponent(dir || '/home/admin')}`, true);
+		xhr.withCredentials = true;
+		xhr.setRequestHeader('X-Requested-With', 'SiliconPanel');
+		if (memoryPanelToken) {
+			xhr.setRequestHeader('Authorization', `Bearer ${memoryPanelToken}`);
+		}
+		xhr.upload.onprogress = (evt) => {
+			if (typeof onProgress === 'function') {
+				const total = evt.lengthComputable && evt.total > 0 ? evt.total : 0;
+				const loaded = evt.loaded || 0;
+				const percent = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
+				onProgress({ loaded, total, percent });
+			}
+		};
+		xhr.onload = () => {
+			let data = null;
+			try {
+				data = JSON.parse(xhr.responseText || '{}');
+			} catch {
+				data = { ok: false, error: `Server responded with status ${xhr.status}` };
+			}
+			if (xhr.status >= 200 && xhr.status < 300 && data?.ok) {
+				resolve(data);
+				return;
+			}
+			resolve({
+				ok: false,
+				status: xhr.status,
+				error: data?.error || `Upload failed (${xhr.status})`,
+			});
+		};
+		xhr.onerror = () => {
+			resolve({ ok: false, status: 0, error: 'Network error while uploading file(s).' });
+		};
+		xhr.onabort = () => {
+			resolve({ ok: false, status: 0, error: 'Upload cancelled.' });
+		};
+		xhr.send(formData);
+	});
+}
 export const apiDeleteFileEntry = (filePath) =>
 	requestJson(`/api/panel/files?path=${encodeURIComponent(filePath)}`, { method: 'DELETE' });
 

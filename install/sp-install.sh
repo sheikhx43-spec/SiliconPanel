@@ -241,7 +241,7 @@ install_base_packages() {
 	apt-get update -qq
 	apt-get install -y -qq --no-install-recommends \
 		ca-certificates curl gnupg git openssl sudo rsync jq sqlite3 \
-		cron logrotate lsb-release apt-transport-https acl
+		cron logrotate lsb-release apt-transport-https acl unzip tar
 }
 
 install_nodejs_22() {

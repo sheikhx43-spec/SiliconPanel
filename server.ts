@@ -7,9 +7,11 @@
 // Support: https://siliconempire.co.uk/support/
 // License: GPLv3
 
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import Busboy from 'busboy';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import {
 	type ActorContext,
@@ -95,16 +97,23 @@ import {
 	runAtomicProvision,
 } from './server/db.ts';
 import {
+	applyTargetUserOwnership,
 	chmodRealEntry,
 	createArchiveInDir,
 	createRealEntry,
 	deleteRealEntry,
 	ensureRuntimeDirectories,
+	extractRealArchive,
+	formatBytes,
+	getMaxUploadSizeBytes,
+	getMaxUploadSizeMb,
 	listRealDirectory,
 	readRealFile,
 	removeRealBackupArchive,
 	resolveBackupDownloadPath,
 	resolveDownloadableFile,
+	resolveUploadDirectory,
+	resolveUploadTargetFile,
 	saveRealFile,
 } from './server/fsManager.ts';
 import {
@@ -1418,6 +1427,285 @@ async function startServer(): Promise<void> {
 		res.json({ ok: true, filename: result.filename, size: result.size, listing: listing.ok ? listing : null });
 	});
 
+	const handleFileUpload = (req: Request, res: Response): void => {
+		const actor = getActor(req);
+		const contentType = String(req.headers['content-type'] || '').toLowerCase();
+		if (!contentType.startsWith('multipart/form-data')) {
+			res.status(400).json({ ok: false, error: 'Upload request must use multipart/form-data.' });
+			return;
+		}
+
+		const maxBytes = getMaxUploadSizeBytes();
+		const maxUploadMb = getMaxUploadSizeMb();
+		const contentLength = Number(req.headers['content-length'] || 0);
+		if (Number.isFinite(contentLength) && contentLength > maxBytes + 2 * 1024 * 1024) {
+			res.status(413).json({
+				ok: false,
+				error: `Upload exceeds maximum allowed size of ${maxUploadMb} MB.`,
+				maxUploadMb,
+			});
+			return;
+		}
+
+		let requestedDir = typeof req.query.dir === 'string' && req.query.dir.trim()
+			? req.query.dir.trim()
+			: `/home/${actor.username}`;
+		let dirValidation = typeof req.query.dir === 'string' && req.query.dir.trim()
+			? resolveUploadDirectory(requestedDir, actor.username)
+			: null;
+
+		if (dirValidation && !dirValidation.ok) {
+			res.status(dirValidation.statusCode).json({ ok: false, error: dirValidation.error });
+			return;
+		}
+
+		let responded = false;
+		let totalBytes = 0;
+		const tempPaths = new Set<string>();
+		const uploaded: Array<{ name: string; sizeBytes: number; size: string }> = [];
+		const writePromises: Promise<void>[] = [];
+
+		const cleanupTemps = (): void => {
+			for (const tmp of tempPaths) {
+				try {
+					if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+				} catch {
+					// ignore cleanup error
+				}
+			}
+			tempPaths.clear();
+		};
+
+		const fail = (statusCode: number, error: string): void => {
+			if (responded) return;
+			responded = true;
+			cleanupTemps();
+			req.unpipe(bb);
+			res.status(statusCode).json({ ok: false, error, maxUploadMb });
+		};
+
+		let bb: ReturnType<typeof Busboy>;
+		try {
+			bb = Busboy({
+				headers: req.headers,
+				limits: {
+					fileSize: maxBytes,
+					files: 20,
+					fields: 10,
+				},
+			});
+		} catch {
+			res.status(400).json({ ok: false, error: 'Malformed multipart upload headers.' });
+			return;
+		}
+
+		bb.on('field', (fieldName, value) => {
+			if (fieldName === 'dir' && value.trim() && uploaded.length === 0 && writePromises.length === 0) {
+				requestedDir = value.trim();
+				dirValidation = resolveUploadDirectory(requestedDir, actor.username);
+				if (!dirValidation.ok) {
+					fail(dirValidation.statusCode, dirValidation.error);
+				}
+			}
+		});
+
+		bb.on('file', (_fieldName, fileStream, info) => {
+			if (responded) {
+				fileStream.resume();
+				return;
+			}
+			if (!dirValidation) {
+				dirValidation = resolveUploadDirectory(requestedDir, actor.username);
+			}
+			if (!dirValidation.ok) {
+				fileStream.resume();
+				fail(dirValidation.statusCode, dirValidation.error);
+				return;
+			}
+			const validDir = dirValidation;
+			const targetCheck = resolveUploadTargetFile(validDir.resolvedDir, validDir.userHome, info.filename);
+			if (!targetCheck.ok) {
+				fileStream.resume();
+				fail(targetCheck.statusCode, targetCheck.error);
+				return;
+			}
+
+			const tmpPath = path.join(
+				validDir.resolvedDir,
+				`.sp-upload-${crypto.randomBytes(8).toString('hex')}.tmp`,
+			);
+			tempPaths.add(tmpPath);
+
+			let fileBytes = 0;
+			let truncated = false;
+			let writeStream: fs.WriteStream;
+			try {
+				writeStream = fs.createWriteStream(tmpPath, { mode: 0o644, flags: 'wx' });
+			} catch (err) {
+				const code = (err as NodeJS.ErrnoException)?.code;
+				fileStream.resume();
+				fail(
+					code === 'EACCES' || code === 'EPERM' || code === 'EROFS' ? 403 : 500,
+					code === 'EACCES' || code === 'EPERM' || code === 'EROFS'
+						? 'Permission denied writing uploaded file to target directory.'
+						: 'Could not open target file for writing.',
+				);
+				return;
+			}
+
+			const donePromise = new Promise<void>((resolve) => {
+				let settled = false;
+				const settle = (): void => {
+					if (!settled) {
+						settled = true;
+						resolve();
+					}
+				};
+
+				fileStream.on('data', (chunk: Buffer) => {
+					fileBytes += chunk.length;
+					totalBytes += chunk.length;
+					if (totalBytes > maxBytes) {
+						truncated = true;
+						fileStream.unpipe(writeStream);
+						fileStream.resume();
+						writeStream.destroy();
+						fail(413, `Upload exceeds maximum allowed size of ${maxUploadMb} MB.`);
+					}
+				});
+
+				fileStream.on('limit', () => {
+					truncated = true;
+					fileStream.unpipe(writeStream);
+					fileStream.resume();
+					writeStream.destroy();
+					fail(413, `File "${targetCheck.name}" exceeds maximum allowed upload size of ${maxUploadMb} MB.`);
+				});
+
+				writeStream.on('error', (err: NodeJS.ErrnoException) => {
+					truncated = true;
+					fileStream.unpipe(writeStream);
+					fileStream.resume();
+					const statusCode =
+						err.code === 'EACCES' || err.code === 'EPERM' || err.code === 'EROFS'
+							? 403
+							: err.code === 'ENOSPC'
+								? 507
+								: 500;
+					const msg =
+						statusCode === 403
+							? 'Permission denied writing uploaded file.'
+							: statusCode === 507
+								? 'Insufficient disk space for upload.'
+								: 'Failed writing uploaded file to disk.';
+					fail(statusCode, msg);
+					settle();
+				});
+
+				writeStream.on('close', async () => {
+					if (truncated || responded) {
+						try {
+							if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+						} catch {
+							// ignore
+						}
+						tempPaths.delete(tmpPath);
+						settle();
+						return;
+					}
+					try {
+						fs.renameSync(tmpPath, targetCheck.targetPath);
+						tempPaths.delete(tmpPath);
+						await applyTargetUserOwnership(targetCheck.targetPath, validDir.safeUser, validDir.userHome, false);
+						uploaded.push({
+							name: targetCheck.name,
+							sizeBytes: fileBytes,
+							size: formatBytes(fileBytes),
+						});
+					} catch (err) {
+						const code = (err as NodeJS.ErrnoException)?.code;
+						fail(
+							code === 'EACCES' || code === 'EPERM' || code === 'EROFS' ? 403 : 500,
+							code === 'EACCES' || code === 'EPERM' || code === 'EROFS'
+								? 'Permission denied finalizing uploaded file.'
+								: 'Failed finalizing uploaded file on disk.',
+						);
+					}
+					settle();
+				});
+
+				fileStream.pipe(writeStream);
+			});
+
+			writePromises.push(donePromise);
+		});
+
+		bb.on('filesLimit', () => {
+			fail(400, 'Too many files in a single upload batch (limit is 20 files).');
+		});
+
+		bb.on('error', () => {
+			fail(400, 'Invalid multipart upload stream.');
+		});
+
+		bb.on('close', async () => {
+			await Promise.all(writePromises);
+			if (responded) return;
+			if (uploaded.length === 0) {
+				fail(400, 'No files were uploaded.');
+				return;
+			}
+			responded = true;
+			const finalDir = dirValidation && dirValidation.ok ? dirValidation.virtualDir : requestedDir;
+			const listing = listRealDirectory(finalDir, actor.username);
+			res.json({
+				ok: true,
+				dir: finalDir,
+				maxUploadMb,
+				uploaded,
+				listing: listing.ok ? listing : null,
+			});
+		});
+
+		req.on('aborted', () => {
+			cleanupTemps();
+		});
+
+		req.pipe(bb);
+	};
+
+	const handleFileExtract = async (req: Request, res: Response): Promise<void> => {
+		const actor = getActor(req);
+		const archivePath = String(req.body?.path || '').trim();
+		const targetDir = typeof req.body?.targetDir === 'string' && req.body.targetDir.trim()
+			? req.body.targetDir.trim()
+			: undefined;
+
+		if (!archivePath) {
+			res.status(400).json({ ok: false, error: 'Archive path is required.' });
+			return;
+		}
+
+		const result = await extractRealArchive(archivePath, targetDir, actor.username);
+		if (!result.ok) {
+			res.status(result.statusCode).json({ ok: false, error: result.error });
+			return;
+		}
+
+		const listingDir = String(req.body?.currentDir || result.destination);
+		const listing = listRealDirectory(listingDir, actor.username);
+		res.json({
+			ok: true,
+			archiveName: result.archiveName,
+			destination: result.destination,
+			extractedCount: result.extractedCount,
+			listing: listing.ok ? listing : null,
+		});
+	};
+
+	panel.post('/files/upload', requireApiScope('admin'), handleFileUpload);
+	panel.post('/files/extract', requireApiScope('admin'), handleFileExtract);
+
 	panel.delete('/files', requireApiScope('admin'), (req, res) => {
 		const actor = getActor(req);
 		const target = String(req.query.path || req.body?.path || '');
@@ -2011,6 +2299,8 @@ async function startServer(): Promise<void> {
 	});
 
 	app.use('/api/panel', panel);
+	app.post('/api/files/upload', requirePanelAuth, requireApiScope('admin'), handleFileUpload);
+	app.post('/api/files/extract', requirePanelAuth, requireApiScope('admin'), handleFileExtract);
 
 	// ============================================================
 	// FRONTEND SERVING (VitePress Middleware in Dev / Dist in Prod)

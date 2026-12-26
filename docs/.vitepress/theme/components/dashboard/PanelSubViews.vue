@@ -10,14 +10,32 @@
 -->
 <template>
 	<div class="sp-subview">
-		<!-- FILE MANAGER (Real On-Disk Workspace confined to /home/admin) -->
-		<section v-if="activeView === 'files'" class="sp-card" aria-label="File Manager">
+		<!-- FILE MANAGER (Real On-Disk Workspace confined to /home/<user>) -->
+		<section
+			v-if="activeView === 'files'"
+			class="sp-card"
+			:class="{ 'sp-dropzone-active': isDraggingFiles }"
+			aria-label="File Manager"
+			@dragenter.prevent="handleDragEnter"
+			@dragover.prevent="handleDragOver"
+			@dragleave.prevent="handleDragLeave"
+			@drop.prevent="handleFileDrop"
+		>
 			<div class="sp-view-header">
 				<div>
 					<h1 class="sp-view-title">File Manager</h1>
 					<p class="sp-view-sub sp-mono" data-testid="file-manager-path">{{ activeDir }}</p>
 				</div>
 				<div style="display: flex; gap: 8px; flex-wrap: wrap;">
+					<input
+						ref="uploadInputRef"
+						type="file"
+						multiple
+						class="sp-sr-only"
+						data-testid="file-upload-input"
+						aria-label="Select files to upload"
+						@change="handleFileInputChange"
+					/>
 					<button
 						type="button"
 						class="sp-btn sp-btn-ghost"
@@ -43,7 +61,63 @@
 					<button type="button" class="sp-btn sp-btn-primary" @click="$emit('open-modal', 'new-file')">
 						<i class="fa-solid fa-file-circle-plus" aria-hidden="true"></i> New File
 					</button>
+					<button
+						type="button"
+						class="sp-btn sp-btn-primary"
+						data-testid="file-upload-btn"
+						:disabled="fileUploadState.active"
+						@click="triggerUploadPicker"
+					>
+						<i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i>
+						{{ fileUploadState.active ? `Uploading ${fileUploadState.percent}%` : 'Upload' }}
+					</button>
 				</div>
+			</div>
+
+			<!-- Drag-and-Drop Overlay Banner -->
+			<div v-if="isDraggingFiles" class="sp-dropzone-banner" data-testid="file-dropzone-banner">
+				<i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i>
+				<span>Drop files here to upload directly into <strong class="sp-mono">{{ activeDir }}</strong></span>
+			</div>
+
+			<!-- Live Streaming Upload Progress Indicator -->
+			<div
+				v-if="fileUploadState.active"
+				class="sp-upload-progress"
+				data-testid="file-upload-progress"
+				role="progressbar"
+				:aria-valuenow="fileUploadState.percent"
+				aria-valuemin="0"
+				aria-valuemax="100"
+			>
+				<div class="sp-upload-progress-head">
+					<span class="sp-mono" style="font-size: 12.5px;">
+						Uploading <strong>{{ fileUploadState.label }}</strong> into {{ activeDir }}
+					</span>
+					<span class="sp-mono" style="font-size: 12px; color: var(--sp-text-secondary);">
+						{{ fileUploadState.percent }}%
+						<template v-if="fileUploadState.totalBytes > 0">
+							({{ formatUploadSize(fileUploadState.loadedBytes) }} / {{ formatUploadSize(fileUploadState.totalBytes) }})
+						</template>
+					</span>
+				</div>
+				<div class="sp-upload-progress-track">
+					<div class="sp-upload-progress-fill" :style="{ width: `${fileUploadState.percent}%` }"></div>
+				</div>
+			</div>
+
+			<!-- File Manager Upload / Extract Error Banner -->
+			<div
+				v-if="fileUploadState.error"
+				class="sp-error-banner"
+				style="margin-top: 12px; display: flex; align-items: center; justify-content: space-between; gap: 10px;"
+				data-testid="file-manager-error"
+				role="alert"
+			>
+				<span>{{ fileUploadState.error }}</span>
+				<button type="button" class="sp-btn sp-btn-ghost sp-btn-sm" @click="$emit('clear-file-error')">
+					Dismiss
+				</button>
 			</div>
 
 			<!-- Inline Chmod Bar -->
@@ -67,6 +141,38 @@
 				/>
 				<button type="submit" class="sp-btn sp-btn-primary sp-btn-sm">Apply Mode</button>
 				<button type="button" class="sp-btn sp-btn-ghost sp-btn-sm" @click="chmodTarget = null">Cancel</button>
+			</form>
+
+			<!-- Inline Extract Archive Bar -->
+			<form
+				v-if="extractTarget"
+				class="sp-inline-bar"
+				style="margin-top: 14px; flex-wrap: wrap;"
+				data-testid="extract-inline-bar"
+				@submit.prevent="submitExtract"
+			>
+				<span class="sp-mono" style="font-size: 12.5px;">
+					Extract <strong style="color: var(--sp-text);">{{ extractTarget.name }}</strong> to:
+				</span>
+				<input
+					v-model="extractDestDir"
+					type="text"
+					class="sp-input sp-mono"
+					style="flex: 1; min-width: 240px;"
+					:placeholder="activeDir"
+					aria-label="Extraction destination directory"
+					data-testid="extract-dest-input"
+					required
+				/>
+				<button
+					type="submit"
+					class="sp-btn sp-btn-primary sp-btn-sm"
+					data-testid="extract-confirm-btn"
+					:disabled="Boolean(extractingFilePath)"
+				>
+					{{ extractingFilePath ? 'Extracting...' : 'Extract Here' }}
+				</button>
+				<button type="button" class="sp-btn sp-btn-ghost sp-btn-sm" @click="extractTarget = null">Cancel</button>
 			</form>
 
 			<div class="sp-table-wrap" style="margin-top: 16px;">
@@ -94,7 +200,11 @@
 									<span>{{ file.name }}/</span>
 								</button>
 								<span v-else>
-									<i class="fa-regular fa-file-code" style="margin-right: 8px;" aria-hidden="true"></i>
+									<i
+										:class="isExtractableArchive(file.name) ? 'fa-regular fa-file-zipper' : 'fa-regular fa-file-code'"
+										style="margin-right: 8px;"
+										aria-hidden="true"
+									></i>
 									{{ file.name }}
 								</span>
 							</td>
@@ -111,6 +221,17 @@
 										:aria-label="`Open directory ${file.name}`"
 									>
 										Open
+									</button>
+									<button
+										v-if="file.type === 'file' && isExtractableArchive(file.name)"
+										type="button"
+										class="sp-btn sp-btn-ghost sp-btn-sm"
+										data-testid="extract-archive-btn"
+										:disabled="extractingFilePath === file.path"
+										@click="openExtract(file)"
+										:aria-label="`Extract ${file.name}`"
+									>
+										{{ extractingFilePath === file.path ? 'Extracting...' : 'Extract' }}
 									</button>
 									<button
 										v-if="file.type === 'file'"
@@ -151,7 +272,9 @@
 							</td>
 						</tr>
 						<tr v-if="realFiles.length === 0">
-							<td colspan="5" style="text-align: center; padding: 24px;">This directory is empty. Create a file or folder above.</td>
+							<td colspan="5" style="text-align: center; padding: 24px;">
+								This directory is empty. Create a file/folder or drag &amp; drop files here to upload.
+							</td>
 						</tr>
 					</tbody>
 				</table>
@@ -898,6 +1021,11 @@ const props = defineProps({
 	twoFactorSetup: { type: Object, default: null },
 	twoFactorRecoveryCodes: { type: Array, default: () => [] },
 	twoFactorError: { type: String, default: '' },
+	fileUploadState: {
+		type: Object,
+		default: () => ({ active: false, percent: 0, label: '', loadedBytes: 0, totalBytes: 0, error: '' }),
+	},
+	extractingFilePath: { type: String, default: '' },
 });
 
 const emit = defineEmits([
@@ -907,6 +1035,9 @@ const emit = defineEmits([
 	'edit-file',
 	'chmod-file',
 	'archive-dir',
+	'upload-files',
+	'extract-file',
+	'clear-file-error',
 	'delete-file',
 	'change-db-password',
 	'delete-database',
@@ -960,6 +1091,11 @@ const domainFilter = ref('all');
 
 const chmodTarget = ref(null);
 const chmodMode = ref('0644');
+const extractTarget = ref(null);
+const extractDestDir = ref('');
+const uploadInputRef = ref(null);
+const isDraggingFiles = ref(false);
+let dragCounter = 0;
 
 const rotatingDb = ref(null);
 const newDbPassword = ref('');
@@ -1040,11 +1176,13 @@ function submitDisable2fa() {
 
 function openFolder(dirPath) {
 	chmodTarget.value = null;
+	extractTarget.value = null;
 	emit('change-dir', dirPath);
 }
 
 function goUpDirectory() {
 	chmodTarget.value = null;
+	extractTarget.value = null;
 	if (activeDir.value === homeRoot.value) return;
 	const parts = activeDir.value.split('/').filter(Boolean);
 	parts.pop();
@@ -1053,6 +1191,7 @@ function goUpDirectory() {
 }
 
 function openChmod(file) {
+	extractTarget.value = null;
 	chmodTarget.value = file;
 	chmodMode.value = file.permissions || '0644';
 }
@@ -1061,6 +1200,76 @@ function submitChmod() {
 	if (!chmodTarget.value) return;
 	emit('chmod-file', { path: chmodTarget.value.path, mode: chmodMode.value.trim() });
 	chmodTarget.value = null;
+}
+
+function isExtractableArchive(filename) {
+	const lower = String(filename || '').trim().toLowerCase();
+	return lower.endsWith('.zip') || lower.endsWith('.tar') || lower.endsWith('.tar.gz') || lower.endsWith('.tgz');
+}
+
+function openExtract(file) {
+	chmodTarget.value = null;
+	extractTarget.value = file;
+	extractDestDir.value = activeDir.value;
+}
+
+function submitExtract() {
+	if (!extractTarget.value) return;
+	const rawDest = String(extractDestDir.value || '').trim();
+	const targetDir = rawDest.startsWith('/') ? rawDest : `${activeDir.value.replace(/\/$/, '')}/${rawDest}`;
+	emit('extract-file', { path: extractTarget.value.path, targetDir });
+	extractTarget.value = null;
+}
+
+function triggerUploadPicker() {
+	if (uploadInputRef.value) {
+		uploadInputRef.value.value = '';
+		uploadInputRef.value.click();
+	}
+}
+
+function handleFileInputChange(evt) {
+	const files = evt.target?.files;
+	if (files && files.length > 0) {
+		emit('upload-files', Array.from(files));
+	}
+	if (evt.target) evt.target.value = '';
+}
+
+function handleDragEnter(evt) {
+	if (evt.dataTransfer && Array.from(evt.dataTransfer.types || []).includes('Files')) {
+		dragCounter += 1;
+		isDraggingFiles.value = true;
+	}
+}
+
+function handleDragOver(evt) {
+	if (evt.dataTransfer) {
+		evt.dataTransfer.dropEffect = 'copy';
+	}
+}
+
+function handleDragLeave() {
+	dragCounter = Math.max(0, dragCounter - 1);
+	if (dragCounter === 0) {
+		isDraggingFiles.value = false;
+	}
+}
+
+function handleFileDrop(evt) {
+	dragCounter = 0;
+	isDraggingFiles.value = false;
+	const files = evt.dataTransfer?.files;
+	if (files && files.length > 0) {
+		emit('upload-files', Array.from(files));
+	}
+}
+
+function formatUploadSize(bytes) {
+	const n = Number(bytes) || 0;
+	if (n < 1024) return `${n} B`;
+	if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+	return `${(n / (1024 * 1024)).toFixed(2)} MB`;
 }
 
 function triggerArchiveDir() {

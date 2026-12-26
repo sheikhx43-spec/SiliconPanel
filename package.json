@@ -15,6 +15,8 @@
 		"release:pack": "bash scripts/pack-release.sh"
 	},
 	"dependencies": {
+		"@types/busboy": "^1.5.5",
+		"busboy": "^1.6.0",
 		"express": "^5.3.0"
 	},
 	"devDependencies": {

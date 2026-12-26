@@ -56,13 +56,23 @@ import {
 	chmodRealEntry,
 	deleteRealEntry,
 	ensureUserHomeDirectory,
+	extractRealArchive,
+	getMaxUploadSizeBytes,
+	getMaxUploadSizeMb,
+	inspectTarVerboseOutput,
+	inspectUnzipVerboseOutput,
+	isSupportedArchiveName,
 	listRealDirectory,
 	readRealBackupArchive,
 	readRealFile,
 	removeRealBackupArchive,
 	resolveBackupDownloadPath,
 	resolveDownloadableFile,
+	resolveUploadDirectory,
+	resolveUploadTargetFile,
+	sanitizeUploadFilename,
 	saveRealFile,
+	validateArchiveEntryPath,
 } from './fsManager.ts';
 import {
 	clearMailboxCredentials,
@@ -1245,6 +1255,298 @@ test('Production host control v1.0.0: zero mock fallbacks, Linux host parsers, C
 	assert.equal(/printf '---/.test(health), false, 'sp-health-check.sh must not pass raw leading dashes to printf');
 	assert.match(health, /sp-update-sys/);
 });
+
+// Pure Node ZIP archive builder (STORED method, CRC-32) so tests verify real `unzip` without requiring `zip` CLI
+function crc32Buf(buf: Buffer): number {
+	let crc = 0xffffffff;
+	for (let i = 0; i < buf.length; i++) {
+		crc ^= buf[i];
+		for (let j = 0; j < 8; j++) {
+			crc = (crc >>> 1) ^ (crc & 1 ? 0xedb88320 : 0);
+		}
+	}
+	return (crc ^ 0xffffffff) >>> 0;
+}
+
+function buildTestZip(entries: Array<{ name: string; content: string }>): Buffer {
+	const localParts: Buffer[] = [];
+	const centralParts: Buffer[] = [];
+	let offset = 0;
+
+	for (const entry of entries) {
+		const nameBuf = Buffer.from(entry.name, 'utf8');
+		const dataBuf = Buffer.from(entry.content, 'utf8');
+		const crc = crc32Buf(dataBuf);
+
+		const localHeader = Buffer.alloc(30);
+		localHeader.writeUInt32LE(0x04034b50, 0);
+		localHeader.writeUInt16LE(20, 4);
+		localHeader.writeUInt16LE(0, 6);
+		localHeader.writeUInt16LE(0, 8);
+		localHeader.writeUInt16LE(0, 10);
+		localHeader.writeUInt16LE(0x5421, 12);
+		localHeader.writeUInt32LE(crc, 14);
+		localHeader.writeUInt32LE(dataBuf.length, 18);
+		localHeader.writeUInt32LE(dataBuf.length, 22);
+		localHeader.writeUInt16LE(nameBuf.length, 26);
+		localHeader.writeUInt16LE(0, 28);
+		localParts.push(localHeader, nameBuf, dataBuf);
+
+		const centralHeader = Buffer.alloc(46);
+		centralHeader.writeUInt32LE(0x02014b50, 0);
+		centralHeader.writeUInt16LE(20, 4);
+		centralHeader.writeUInt16LE(20, 6);
+		centralHeader.writeUInt16LE(0, 8);
+		centralHeader.writeUInt16LE(0, 10);
+		centralHeader.writeUInt16LE(0, 12);
+		centralHeader.writeUInt16LE(0x5421, 14);
+		centralHeader.writeUInt32LE(crc, 16);
+		centralHeader.writeUInt32LE(dataBuf.length, 20);
+		centralHeader.writeUInt32LE(dataBuf.length, 24);
+		centralHeader.writeUInt16LE(nameBuf.length, 28);
+		centralHeader.writeUInt16LE(0, 30);
+		centralHeader.writeUInt16LE(0, 32);
+		centralHeader.writeUInt16LE(0, 34);
+		centralHeader.writeUInt16LE(0, 36);
+		centralHeader.writeUInt32LE(0, 38);
+		centralHeader.writeUInt32LE(offset, 42);
+		centralParts.push(centralHeader, nameBuf);
+
+		offset += localHeader.length + nameBuf.length + dataBuf.length;
+	}
+
+	const centralDir = Buffer.concat(centralParts);
+	const eocd = Buffer.alloc(22);
+	eocd.writeUInt32LE(0x06054b50, 0);
+	eocd.writeUInt16LE(0, 4);
+	eocd.writeUInt16LE(0, 6);
+	eocd.writeUInt16LE(entries.length, 8);
+	eocd.writeUInt16LE(entries.length, 10);
+	eocd.writeUInt32LE(centralDir.length, 12);
+	eocd.writeUInt32LE(offset, 16);
+	eocd.writeUInt16LE(0, 20);
+
+	return Buffer.concat([...localParts, centralDir, eocd]);
+}
+
+// Pure POSIX ustar TAR builder so we can test real `tar` against Zip-Slip and symlink entries
+function buildTestTar(entries: Array<{ name: string; content?: string; typeflag?: '0' | '2'; linkname?: string }>): Buffer {
+	const blocks: Buffer[] = [];
+	for (const entry of entries) {
+		const header = Buffer.alloc(512, 0);
+		const data = Buffer.from(entry.content || '', 'utf8');
+		const typeflag = entry.typeflag || '0';
+		header.write(entry.name, 0, 100, 'utf8');
+		header.write('0000644\0', 100, 8, 'ascii');
+		header.write('0000000\0', 108, 8, 'ascii');
+		header.write('0000000\0', 116, 8, 'ascii');
+		const sizeOct = (typeflag === '0' ? data.length : 0).toString(8).padStart(11, '0') + '\0';
+		header.write(sizeOct, 124, 12, 'ascii');
+		const mtimeOct = Math.floor(Date.now() / 1000).toString(8).padStart(11, '0') + '\0';
+		header.write(mtimeOct, 136, 12, 'ascii');
+		header.fill(0x20, 148, 156);
+		header.write(typeflag, 156, 1, 'ascii');
+		if (entry.linkname) header.write(entry.linkname, 157, 100, 'utf8');
+		header.write('ustar\0', 257, 6, 'ascii');
+		header.write('00', 263, 2, 'ascii');
+
+		let chksum = 0;
+		for (let i = 0; i < 512; i++) chksum += header[i];
+		header.write(chksum.toString(8).padStart(6, '0') + '\0 ', 148, 8, 'ascii');
+		blocks.push(header);
+
+		if (typeflag === '0' && data.length > 0) {
+			const paddedLen = Math.ceil(data.length / 512) * 512;
+			const dataBlock = Buffer.alloc(paddedLen, 0);
+			data.copy(dataBlock);
+			blocks.push(dataBlock);
+		}
+	}
+	blocks.push(Buffer.alloc(1024, 0));
+	return Buffer.concat(blocks);
+}
+
+test('File Manager upload sanitization, Zip-Slip defense, real unzip/tar extraction, and route/installer contracts', async () => {
+	// 1. Filename sanitization
+	assert.deepEqual(sanitizeUploadFilename('index.html'), { ok: true, name: 'index.html' });
+	assert.deepEqual(sanitizeUploadFilename('../../etc/passwd'), { ok: true, name: 'passwd' });
+	assert.deepEqual(sanitizeUploadFilename('C:\\Windows\\System32\\bundle.zip'), { ok: true, name: 'bundle.zip' });
+	assert.equal(sanitizeUploadFilename('bad\0name.txt').ok, false);
+	assert.equal(sanitizeUploadFilename('bad\nname.txt').ok, false);
+	assert.equal(sanitizeUploadFilename('.').ok, false);
+	assert.equal(sanitizeUploadFilename('..').ok, false);
+	assert.equal(sanitizeUploadFilename('').ok, false);
+	assert.equal(sanitizeUploadFilename('a'.repeat(256)).ok, false);
+
+	// 2. Supported archive extensions
+	assert.equal(isSupportedArchiveName('site.zip'), 'zip');
+	assert.equal(isSupportedArchiveName('SITE.ZIP'), 'zip');
+	assert.equal(isSupportedArchiveName('backup.tar'), 'tar');
+	assert.equal(isSupportedArchiveName('release.tar.gz'), 'tar.gz');
+	assert.equal(isSupportedArchiveName('release.tgz'), 'tar.gz');
+	assert.equal(isSupportedArchiveName('readme.txt'), null);
+	assert.equal(isSupportedArchiveName('data.json.gz'), null);
+
+	// 3. Configurable upload size limit (default 100 MB)
+	const prevMaxMb = process.env.SILICON_MAX_UPLOAD_MB;
+	try {
+		delete process.env.SILICON_MAX_UPLOAD_MB;
+		assert.equal(getMaxUploadSizeMb(), 100);
+		assert.equal(getMaxUploadSizeBytes(), 100 * 1024 * 1024);
+		process.env.SILICON_MAX_UPLOAD_MB = '25';
+		assert.equal(getMaxUploadSizeMb(), 25);
+		assert.equal(getMaxUploadSizeBytes(), 25 * 1024 * 1024);
+	} finally {
+		if (prevMaxMb === undefined) delete process.env.SILICON_MAX_UPLOAD_MB;
+		else process.env.SILICON_MAX_UPLOAD_MB = prevMaxMb;
+	}
+
+	// 4. Zip-Slip entry validator
+	const fakeHome = '/tmp/sp-zipslip-home';
+	const fakeDest = '/tmp/sp-zipslip-home/public_html';
+	assert.equal(validateArchiveEntryPath('assets/app.js', fakeDest, fakeHome).ok, true);
+	assert.equal(validateArchiveEntryPath('./assets/app.js', fakeDest, fakeHome).ok, true);
+	assert.equal(validateArchiveEntryPath('../escape.txt', fakeDest, fakeHome).ok, false);
+	assert.equal(validateArchiveEntryPath('sub/../../escape.txt', fakeDest, fakeHome).ok, false);
+	assert.equal(validateArchiveEntryPath('/etc/passwd', fakeDest, fakeHome).ok, false);
+	assert.equal(validateArchiveEntryPath('C:\\Windows\\win.ini', fakeDest, fakeHome).ok, false);
+	assert.equal(validateArchiveEntryPath('bad\0entry.txt', fakeDest, fakeHome).ok, false);
+
+	// 5. Symlink / special file inspectors for unzip -Z -l and tar -tvf
+	const safeUnzipOut = 'Archive:  ok.zip\n-rw-r--r--  2.0 unx      128 b- stor 26-Dec-25 12:00 dir/hello.txt\n1 file, 128 bytes uncompressed, 128 bytes compressed:  0.0%\n';
+	const safeUnzipInspect = inspectUnzipVerboseOutput(safeUnzipOut);
+	assert.equal(safeUnzipInspect.hasSymlink, false);
+	assert.equal(safeUnzipInspect.totalUncompressedBytes, 128);
+
+	const symUnzipOut = 'lrwxrwxrwx  3.0 unx       11 t- stor 26-Dec-25 12:00 evil-link\n';
+	assert.equal(inspectUnzipVerboseOutput(symUnzipOut).hasSymlink, true);
+
+	const safeTarOut = '-rw-r--r-- root/root       512 2026-12-25 12:00 app/index.html\n';
+	const safeTarInspect = inspectTarVerboseOutput(safeTarOut);
+	assert.equal(safeTarInspect.hasUnsafeEntryType, false);
+	assert.equal(safeTarInspect.totalUncompressedBytes, 512);
+
+	const symTarOut = 'lrwxrwxrwx root/root         0 2026-12-25 12:00 evil -> /etc/passwd\n';
+	assert.equal(inspectTarVerboseOutput(symTarOut).hasUnsafeEntryType, true);
+
+	const hardTarOut = 'hrw-r--r-- root/root         0 2026-12-25 12:00 evil link to /etc/passwd\n';
+	assert.equal(inspectTarVerboseOutput(hardTarOut).hasUnsafeEntryType, true);
+
+	// 6. Real filesystem upload path confinement + real unzip/tar extraction + Zip-Slip rejection
+	const testUser = 'extracttest';
+	const userHome = ensureUserHomeDirectory(testUser);
+	const siblingEscapeFile = path.resolve(userHome, '..', 'evil-zip-escape.txt');
+	const siblingTarEscapeFile = path.resolve(userHome, '..', 'evil-tar-escape.txt');
+	try {
+		const okDir = resolveUploadDirectory(`/home/${testUser}`, testUser);
+		assert.equal(okDir.ok, true);
+		const badDir = resolveUploadDirectory('/etc', testUser);
+		assert.equal(badDir.ok, false);
+		if (!badDir.ok) assert.equal(badDir.statusCode, 403);
+
+		if (okDir.ok) {
+			const okTarget = resolveUploadTargetFile(okDir.resolvedDir, okDir.userHome, '../../safe-file.txt');
+			assert.equal(okTarget.ok, true);
+			if (okTarget.ok) {
+				assert.equal(okTarget.name, 'safe-file.txt');
+				assert.equal(okTarget.targetPath, path.join(okDir.resolvedDir, 'safe-file.txt'));
+			}
+			const badTarget = resolveUploadTargetFile(okDir.resolvedDir, okDir.userHome, 'bad\0file.txt');
+			assert.equal(badTarget.ok, false);
+			if (!badTarget.ok) assert.equal(badTarget.statusCode, 400);
+		}
+
+		// Real safe .zip extraction into current dir
+		const safeZipPath = path.join(userHome, 'site-bundle.zip');
+		fs.writeFileSync(
+			safeZipPath,
+			buildTestZip([
+				{ name: 'hello-zip/index.html', content: '<h1>Silicon Panel Live Unzip</h1>' },
+				{ name: 'hello-zip/readme.txt', content: 'Extracted via system unzip' },
+			]),
+		);
+		const zipRes = await extractRealArchive(`/home/${testUser}/site-bundle.zip`, undefined, testUser);
+		assert.equal(zipRes.ok, true, !zipRes.ok ? zipRes.error : '');
+		if (zipRes.ok) {
+			assert.equal(zipRes.extractedCount, 2);
+			assert.equal(
+				fs.readFileSync(path.join(userHome, 'hello-zip/index.html'), 'utf8'),
+				'<h1>Silicon Panel Live Unzip</h1>',
+			);
+		}
+
+		// Real safe .tar.gz extraction into a chosen subfolder
+		const safeTarRaw = buildTestTar([
+			{ name: 'pkg/config.json', content: '{"panel":"silicon"}' },
+		]);
+		fs.writeFileSync(path.join(userHome, 'release.tar.gz'), zlib.gzipSync(safeTarRaw));
+		const tgzRes = await extractRealArchive(`/home/${testUser}/release.tar.gz`, `/home/${testUser}/unpacked-tgz`, testUser);
+		assert.equal(tgzRes.ok, true, !tgzRes.ok ? tgzRes.error : '');
+		if (tgzRes.ok) {
+			assert.equal(
+				fs.readFileSync(path.join(userHome, 'unpacked-tgz/pkg/config.json'), 'utf8'),
+				'{"panel":"silicon"}',
+			);
+		}
+
+		// Real malicious Zip-Slip .zip MUST be blocked with HTTP 400 and write zero files outside home
+		fs.writeFileSync(
+			path.join(userHome, 'malicious-slip.zip'),
+			buildTestZip([{ name: '../evil-zip-escape.txt', content: 'pwned' }]),
+		);
+		const slipZipRes = await extractRealArchive(`/home/${testUser}/malicious-slip.zip`, undefined, testUser);
+		assert.equal(slipZipRes.ok, false);
+		if (!slipZipRes.ok) {
+			assert.equal(slipZipRes.statusCode, 400);
+			assert.match(slipZipRes.error, /Zip-Slip|traversal|outside/i);
+		}
+		assert.equal(fs.existsSync(siblingEscapeFile), false);
+
+		// Real malicious Zip-Slip .tar MUST be blocked with HTTP 400
+		fs.writeFileSync(
+			path.join(userHome, 'malicious-slip.tar'),
+			buildTestTar([{ name: '../evil-tar-escape.txt', content: 'pwned' }]),
+		);
+		const slipTarRes = await extractRealArchive(`/home/${testUser}/malicious-slip.tar`, undefined, testUser);
+		assert.equal(slipTarRes.ok, false);
+		if (!slipTarRes.ok) assert.equal(slipTarRes.statusCode, 400);
+		assert.equal(fs.existsSync(siblingTarEscapeFile), false);
+
+		// Real malicious symlink .tar MUST be blocked with HTTP 400
+		fs.writeFileSync(
+			path.join(userHome, 'malicious-symlink.tar'),
+			buildTestTar([{ name: 'etc-link', typeflag: '2', linkname: '/etc/passwd' }]),
+		);
+		const symTarRes = await extractRealArchive(`/home/${testUser}/malicious-symlink.tar`, undefined, testUser);
+		assert.equal(symTarRes.ok, false);
+		if (!symTarRes.ok) {
+			assert.equal(symTarRes.statusCode, 400);
+			assert.match(symTarRes.error, /symbolic|hard link/i);
+		}
+	} finally {
+		fs.rmSync(userHome, { recursive: true, force: true });
+		fs.rmSync(siblingEscapeFile, { force: true });
+		fs.rmSync(siblingTarEscapeFile, { force: true });
+	}
+
+	// 7. Route, installer, and Nginx proxy contracts
+	const root = process.cwd();
+	const serverSrc = fs.readFileSync(path.resolve(root, 'server.ts'), 'utf8');
+	assert.match(serverSrc, /panel\.post\('\/files\/upload'/);
+	assert.match(serverSrc, /panel\.post\('\/files\/extract'/);
+	assert.match(serverSrc, /app\.post\('\/api\/files\/upload'/);
+	assert.match(serverSrc, /app\.post\('\/api\/files\/extract'/);
+	assert.match(serverSrc, /res\.status\(413\)/);
+
+	const installerSrc = fs.readFileSync(path.resolve(root, 'install/sp-install.sh'), 'utf8');
+	assert.match(installerSrc, /\bunzip\b/);
+	assert.match(installerSrc, /\btar\b/);
+
+	const nginxProxy = fs.readFileSync(path.resolve(root, 'install/common/nginx/siliconpanel-proxy.conf'), 'utf8');
+	assert.match(nginxProxy, /client_max_body_size\s+100m;/);
+	assert.match(nginxProxy, /proxy_request_buffering\s+off;/);
+});
+
 
 
 

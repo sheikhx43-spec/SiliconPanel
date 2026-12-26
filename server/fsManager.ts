@@ -7,9 +7,11 @@
 // Support: https://siliconempire.co.uk/support/
 // License: GPLv3
 
+import { execFile } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { promisify } from 'node:util';
 import zlib from 'node:zlib';
 import {
 	confinePath,
@@ -20,6 +22,8 @@ import {
 	validateSafeUsername,
 } from './security.ts';
 import { isDemoModeEnabled, isHostCliEnabled } from './systemBridge.ts';
+
+const execFileAsync = promisify(execFile);
 
 export const DATA_ROOT = path.resolve(process.cwd(), 'data');
 export const HOMES_ROOT = path.resolve(DATA_ROOT, 'home');
@@ -548,3 +552,595 @@ export function resolveBackupDownloadPath(filename: string): string | null {
 	if (!fullPath.startsWith(BACKUPS_ROOT + path.sep) || !fs.existsSync(fullPath)) return null;
 	return fullPath;
 }
+
+// ============================================================================
+// REAL FILE UPLOAD & SAFE ARCHIVE EXTRACTION (ZERO-SLIP / ZERO-SHELL)
+// ============================================================================
+
+const DEFAULT_MAX_UPLOAD_MB = 100;
+const MIN_MAX_UPLOAD_MB = 1;
+const MAX_CONFIGURABLE_UPLOAD_MB = 1024;
+const MAX_ARCHIVE_ENTRIES = 5000;
+const MAX_EXTRACT_TOTAL_BYTES = 500 * 1024 * 1024;
+const ARCHIVE_CMD_TIMEOUT_MS = 120_000;
+const ARCHIVE_LIST_MAX_BUFFER = 8 * 1024 * 1024;
+
+export type SupportedArchiveKind = 'zip' | 'tar' | 'tar.gz';
+
+export function getMaxUploadSizeMb(): number {
+	const raw = Number(process.env.SILICON_MAX_UPLOAD_MB);
+	if (Number.isFinite(raw) && raw >= MIN_MAX_UPLOAD_MB && raw <= MAX_CONFIGURABLE_UPLOAD_MB) {
+		return Math.floor(raw);
+	}
+	return DEFAULT_MAX_UPLOAD_MB;
+}
+
+export function getMaxUploadSizeBytes(): number {
+	return getMaxUploadSizeMb() * 1024 * 1024;
+}
+
+/**
+ * Strips any directory components (POSIX or Windows) and rejects null bytes,
+ * control characters, dot-traversal names, and oversized filenames.
+ */
+export function sanitizeUploadFilename(
+	rawName: unknown,
+): { ok: true; name: string } | { ok: false; error: string } {
+	if (typeof rawName !== 'string') {
+		return { ok: false, error: 'Missing upload filename.' };
+	}
+	if (rawName.includes('\0') || /[\x00-\x1f\x7f]/.test(rawName)) {
+		return { ok: false, error: 'Filename contains forbidden control characters or null bytes.' };
+	}
+	const parts = rawName.split(/[\\/]/);
+	const base = (parts[parts.length - 1] || '').trim();
+	if (!base || base === '.' || base === '..') {
+		return { ok: false, error: 'Invalid upload filename.' };
+	}
+	if (base.includes('/') || base.includes('\\')) {
+		return { ok: false, error: 'Invalid upload filename.' };
+	}
+	if (Buffer.byteLength(base, 'utf8') > 255) {
+		return { ok: false, error: 'Filename exceeds 255 bytes.' };
+	}
+	return { ok: true, name: base };
+}
+
+export function isSupportedArchiveName(filename: string): SupportedArchiveKind | null {
+	const lower = String(filename || '').trim().toLowerCase();
+	if (lower.endsWith('.zip')) return 'zip';
+	if (lower.endsWith('.tar.gz') || lower.endsWith('.tgz')) return 'tar.gz';
+	if (lower.endsWith('.tar')) return 'tar';
+	return null;
+}
+
+/**
+ * Pure Zip-Slip / path-traversal guard for every archive member path.
+ */
+export function validateArchiveEntryPath(
+	entryPath: string,
+	destRootReal: string,
+	homeRootReal: string,
+): { ok: true; normalized: string } | { ok: false; error: string } {
+	if (typeof entryPath !== 'string' || !entryPath.trim()) {
+		return { ok: false, error: 'Archive contains an empty entry path.' };
+	}
+	if (entryPath.includes('\0') || /[\x00-\x1f\x7f]/.test(entryPath)) {
+		return { ok: false, error: 'Archive entry contains forbidden control characters or null bytes.' };
+	}
+	const normalized = entryPath.replace(/\\/g, '/');
+	if (normalized.startsWith('/') || /^[A-Za-z]:/.test(normalized)) {
+		return {
+			ok: false,
+			error: `Archive rejected: entry "${entryPath}" uses an absolute path.`,
+		};
+	}
+	const segments = normalized.split('/');
+	for (const seg of segments) {
+		if (seg === '..') {
+			return {
+				ok: false,
+				error: `Archive rejected: entry "${entryPath}" attempts path traversal (Zip-Slip).`,
+			};
+		}
+	}
+	const cleanDest = path.resolve(destRootReal);
+	const cleanHome = path.resolve(homeRootReal);
+	const resolved = path.resolve(cleanDest, normalized);
+	if (
+		(resolved !== cleanDest && !resolved.startsWith(cleanDest + path.sep)) ||
+		(resolved !== cleanHome && !resolved.startsWith(cleanHome + path.sep))
+	) {
+		return {
+			ok: false,
+			error: `Archive rejected: entry "${entryPath}" escapes destination directory.`,
+		};
+	}
+	return { ok: true, normalized };
+}
+
+/**
+ * Inspects `unzip -Z -l` output for symlinks and total uncompressed size.
+ */
+export function inspectUnzipVerboseOutput(stdout: string): {
+	hasSymlink: boolean;
+	totalUncompressedBytes: number;
+} {
+	let hasSymlink = false;
+	let totalUncompressedBytes = 0;
+	for (const rawLine of stdout.split(/\r?\n/)) {
+		const line = rawLine.trim();
+		if (!line) continue;
+		// Example ZipInfo line:
+		// -rw-r--r--  3.0 unx      123 tx       89 defN 26-Dec-25 19:00 file.txt
+		// lrwxrwxrwx  3.0 unx       11 tx       11 stor 26-Dec-25 19:00 evil-link
+		const match = line.match(/^([\-dlcbps][rwxstST\-]{9})\s+\S+\s+\S+\s+(\d+)\s+/);
+		if (!match) continue;
+		const modeStr = match[1];
+		const sizeBytes = Number(match[2] || 0);
+		if (modeStr.startsWith('l') || modeStr.startsWith('c') || modeStr.startsWith('b') || modeStr.startsWith('p')) {
+			hasSymlink = true;
+		}
+		if (Number.isFinite(sizeBytes) && sizeBytes > 0) {
+			totalUncompressedBytes += sizeBytes;
+		}
+	}
+	return { hasSymlink, totalUncompressedBytes };
+}
+
+/**
+ * Inspects `tar -tvf` / `tar -tzvf` output for symlinks, hardlinks, special files, and total size.
+ */
+export function inspectTarVerboseOutput(stdout: string): {
+	hasUnsafeEntryType: boolean;
+	totalUncompressedBytes: number;
+} {
+	let hasUnsafeEntryType = false;
+	let totalUncompressedBytes = 0;
+	for (const rawLine of stdout.split(/\r?\n/)) {
+		const line = rawLine.trim();
+		if (!line) continue;
+		// Example tar -tvf line:
+		// -rw-r--r-- user/group     1234 2026-12-25 19:00 path/to/file
+		// lrwxrwxrwx user/group        0 2026-12-25 19:00 link -> /etc/passwd
+		const match = line.match(/^([\-dlhcbpsD][rwxstST\-]{9})\s+\S+\s+(\d+)\s+/);
+		if (!match) continue;
+		const modeChar = match[1][0];
+		const sizeBytes = Number(match[2] || 0);
+		if (modeChar !== '-' && modeChar !== 'd') {
+			hasUnsafeEntryType = true;
+		}
+		if (Number.isFinite(sizeBytes) && sizeBytes > 0) {
+			totalUncompressedBytes += sizeBytes;
+		}
+	}
+	return { hasUnsafeEntryType, totalUncompressedBytes };
+}
+
+function isOutsideVirtualHomeAbsolute(requestedPath: string, safeUser: string): boolean {
+	const raw = String(requestedPath || '').trim();
+	if (!raw || raw === '/') return false;
+	const virtualRoot = `/home/${safeUser}`;
+	if (raw.startsWith('/')) {
+		return raw !== virtualRoot && !raw.startsWith(`${virtualRoot}/`);
+	}
+	return false;
+}
+
+export function resolveUploadDirectory(
+	requestedDir: string,
+	username: string = 'admin',
+):
+	| {
+			ok: true;
+			safeUser: string;
+			userHome: string;
+			resolvedDir: string;
+			virtualDir: string;
+	  }
+	| { ok: false; error: string; statusCode: 400 | 403 } {
+	const safeUser = validateSafeUsername(username) || 'admin';
+	const userHome = ensureUserHomeDirectory(safeUser);
+	const virtualRoot = `/home/${safeUser}`;
+	if (isOutsideVirtualHomeAbsolute(requestedDir, safeUser)) {
+		return { ok: false, error: `Access outside ${virtualRoot} is blocked.`, statusCode: 403 };
+	}
+	const confined = confinePath(userHome, requestedDir || virtualRoot, safeUser);
+	if (!confined.ok) {
+		return { ok: false, error: confined.error, statusCode: 403 };
+	}
+
+	if (!fs.existsSync(confined.resolved)) {
+		return { ok: false, error: 'Target upload directory does not exist.', statusCode: 400 };
+	}
+	let stat: fs.Stats;
+	try {
+		stat = fs.lstatSync(confined.resolved);
+	} catch (err) {
+		const code = (err as NodeJS.ErrnoException)?.code;
+		return {
+			ok: false,
+			error: code === 'EACCES' || code === 'EPERM' ? 'Permission denied accessing target directory.' : 'Target directory is unavailable.',
+			statusCode: code === 'EACCES' || code === 'EPERM' ? 403 : 400,
+		};
+	}
+	if (stat.isSymbolicLink()) {
+		return { ok: false, error: 'Symbolic links are blocked for tenant security.', statusCode: 403 };
+	}
+	if (!stat.isDirectory()) {
+		return { ok: false, error: 'Target upload path is not a directory.', statusCode: 400 };
+	}
+	const symCheck = assertNoSymlinkEscape(userHome, confined.resolved, { mustExist: true, allowRoot: true });
+	if (!symCheck.ok) {
+		return { ok: false, error: symCheck.error, statusCode: 403 };
+	}
+	return {
+		ok: true,
+		safeUser,
+		userHome,
+		resolvedDir: symCheck.realTarget,
+		virtualDir: toVirtualHomePath(userHome, symCheck.realTarget, safeUser),
+	};
+}
+
+export function resolveUploadTargetFile(
+	resolvedDir: string,
+	userHome: string,
+	rawFilename: string,
+): { ok: true; targetPath: string; name: string } | { ok: false; error: string; statusCode: 400 | 403 } {
+	const clean = sanitizeUploadFilename(rawFilename);
+	if (!clean.ok) {
+		return { ok: false, error: clean.error, statusCode: 400 };
+	}
+	const targetPath = path.resolve(resolvedDir, clean.name);
+	let realHome: string;
+	try {
+		realHome = fs.realpathSync(userHome);
+	} catch {
+		return { ok: false, error: 'Home directory unavailable.', statusCode: 403 };
+	}
+	if (!targetPath.startsWith(resolvedDir + path.sep) || !targetPath.startsWith(realHome + path.sep)) {
+		return { ok: false, error: 'Upload target path escapes allowed directory.', statusCode: 403 };
+	}
+	if (fs.existsSync(targetPath)) {
+		try {
+			const lst = fs.lstatSync(targetPath);
+			if (lst.isSymbolicLink()) {
+				return { ok: false, error: 'Cannot overwrite a symbolic link.', statusCode: 403 };
+			}
+			if (lst.isDirectory()) {
+				return { ok: false, error: `Cannot overwrite directory "${clean.name}" with an uploaded file.`, statusCode: 400 };
+			}
+		} catch {
+			return { ok: false, error: 'Permission denied inspecting target file.', statusCode: 403 };
+		}
+	}
+	return { ok: true, targetPath, name: clean.name };
+}
+
+async function resolveLinuxUserIds(safeUser: string, userHome: string): Promise<{ uid: number; gid: number } | null> {
+	try {
+		const [{ stdout: uOut }, { stdout: gOut }] = await Promise.all([
+			execFileAsync('id', ['-u', safeUser], { timeout: 3000 }),
+			execFileAsync('id', ['-g', safeUser], { timeout: 3000 }),
+		]);
+		const uid = Number(uOut.trim());
+		const gid = Number(gOut.trim());
+		if (Number.isInteger(uid) && uid >= 0 && Number.isInteger(gid) && gid >= 0) {
+			return { uid, gid };
+		}
+	} catch {
+		// Fall back to home directory owner if `id` does not have the user (e.g., preview)
+	}
+	try {
+		const st = fs.statSync(userHome);
+		return { uid: st.uid, gid: st.gid };
+	} catch {
+		return null;
+	}
+}
+
+function chownTreeBestEffort(targetPath: string, uid: number, gid: number, recursive: boolean): void {
+	try {
+		const st = fs.lstatSync(targetPath);
+		if (st.isSymbolicLink()) return;
+		fs.chownSync(targetPath, uid, gid);
+		if (recursive && st.isDirectory()) {
+			for (const entry of fs.readdirSync(targetPath, { withFileTypes: true })) {
+				if (entry.isSymbolicLink()) continue;
+				chownTreeBestEffort(path.join(targetPath, entry.name), uid, gid, true);
+			}
+		}
+	} catch {
+		// Non-root daemon cannot chown across users unless root/CAP_CHOWN; skip silently after successful write
+	}
+}
+
+export async function applyTargetUserOwnership(
+	targetPath: string,
+	safeUser: string,
+	userHome: string,
+	recursive: boolean = false,
+): Promise<void> {
+	if (!isHostCliEnabled()) return;
+	const ids = await resolveLinuxUserIds(safeUser, userHome);
+	if (!ids) return;
+	chownTreeBestEffort(targetPath, ids.uid, ids.gid, recursive);
+}
+
+/**
+ * Extracts a `.zip`, `.tar`, `.tar.gz`, or `.tgz` archive inside `/home/<user>/`
+ * using real system `unzip` / `tar` binaries via `execFile` (never a shell),
+ * after strictly pre-scanning all entries against Zip-Slip, absolute paths,
+ * symlinks/hardlinks, and archive bombs.
+ */
+export async function extractRealArchive(
+	requestedArchivePath: string,
+	requestedTargetDir: string | undefined,
+	username: string = 'admin',
+): Promise<
+	| {
+			ok: true;
+			archiveName: string;
+			destination: string;
+			extractedCount: number;
+	  }
+	| { ok: false; error: string; statusCode: 400 | 403 | 404 | 500 | 501 }
+> {
+	const safeUser = validateSafeUsername(username) || 'admin';
+	const userHome = ensureUserHomeDirectory(safeUser);
+	if (isOutsideVirtualHomeAbsolute(requestedArchivePath, safeUser)) {
+		return { ok: false, error: `Access outside /home/${safeUser} is blocked.`, statusCode: 403 };
+	}
+	const confinedArchive = confinePath(userHome, requestedArchivePath, safeUser);
+	if (!confinedArchive.ok) {
+		return { ok: false, error: confinedArchive.error, statusCode: 403 };
+	}
+
+	if (!fs.existsSync(confinedArchive.resolved)) {
+		return { ok: false, error: 'Archive file not found.', statusCode: 404 };
+	}
+	const archiveSymCheck = assertNoSymlinkEscape(userHome, confinedArchive.resolved, { mustExist: true });
+	if (!archiveSymCheck.ok) {
+		return { ok: false, error: archiveSymCheck.error, statusCode: 403 };
+	}
+	const archiveReal = archiveSymCheck.realTarget;
+	let archiveStat: fs.Stats;
+	try {
+		archiveStat = fs.lstatSync(archiveReal);
+	} catch {
+		return { ok: false, error: 'Permission denied reading archive.', statusCode: 403 };
+	}
+	if (archiveStat.isDirectory()) {
+		return { ok: false, error: 'Cannot extract a directory.', statusCode: 400 };
+	}
+
+	const archiveName = path.basename(archiveReal);
+	const kind = isSupportedArchiveName(archiveName);
+	if (!kind) {
+		return {
+			ok: false,
+			error: 'Unsupported archive format. Supported formats: .zip, .tar, .tar.gz, .tgz.',
+			statusCode: 400,
+		};
+	}
+
+	let realHome: string;
+	try {
+		realHome = fs.realpathSync(userHome);
+	} catch {
+		return { ok: false, error: 'Home directory unavailable.', statusCode: 403 };
+	}
+
+	// Determine destination directory (default: same folder as archive)
+	const virtualDefaultDest = toVirtualHomePath(userHome, path.dirname(archiveReal), safeUser);
+	const rawDest = requestedTargetDir && requestedTargetDir.trim() ? requestedTargetDir.trim() : virtualDefaultDest;
+	if (isOutsideVirtualHomeAbsolute(rawDest, safeUser)) {
+		return { ok: false, error: `Extraction destination outside /home/${safeUser} is blocked.`, statusCode: 403 };
+	}
+	const confinedDest = confinePath(userHome, rawDest, safeUser);
+	if (!confinedDest.ok) {
+		return { ok: false, error: confinedDest.error, statusCode: 403 };
+	}
+
+	const destExists = fs.existsSync(confinedDest.resolved);
+	const destSymCheck = assertNoSymlinkEscape(userHome, confinedDest.resolved, {
+		mustExist: false,
+		allowRoot: true,
+	});
+	if (!destSymCheck.ok) {
+		return { ok: false, error: destSymCheck.error, statusCode: 403 };
+	}
+	if (destExists && !fs.lstatSync(confinedDest.resolved).isDirectory()) {
+		return { ok: false, error: 'Extraction destination is not a directory.', statusCode: 400 };
+	}
+	const destReal = destExists ? destSymCheck.realTarget : confinedDest.resolved;
+
+	// Step 1: Pre-scan archive members BEFORE extracting any file to disk
+	let entryNames: string[] = [];
+	try {
+		if (kind === 'zip') {
+			const [{ stdout: namesOut }, { stdout: verboseOut }] = await Promise.all([
+				execFileAsync('unzip', ['-Z', '-1', archiveReal], {
+					timeout: ARCHIVE_CMD_TIMEOUT_MS,
+					maxBuffer: ARCHIVE_LIST_MAX_BUFFER,
+					windowsHide: true,
+				}),
+				execFileAsync('unzip', ['-Z', '-l', archiveReal], {
+					timeout: ARCHIVE_CMD_TIMEOUT_MS,
+					maxBuffer: ARCHIVE_LIST_MAX_BUFFER,
+					windowsHide: true,
+				}),
+			]);
+			entryNames = namesOut
+				.split(/\r?\n/)
+				.map((l) => l.trimEnd())
+				.filter(Boolean);
+			const meta = inspectUnzipVerboseOutput(verboseOut);
+			if (meta.hasSymlink) {
+				return {
+					ok: false,
+					error: 'Archive rejected: symbolic links or special files inside archives are blocked for security.',
+					statusCode: 400,
+				};
+			}
+			const maxBytes = Math.max(MAX_EXTRACT_TOTAL_BYTES, getMaxUploadSizeBytes() * 5);
+			if (meta.totalUncompressedBytes > maxBytes) {
+				return {
+					ok: false,
+					error: `Archive rejected: uncompressed size exceeds maximum limit (${formatBytes(maxBytes)}).`,
+					statusCode: 400,
+				};
+			}
+		} else {
+			const listFlag = kind === 'tar.gz' ? '-tzf' : '-tf';
+			const verboseFlag = kind === 'tar.gz' ? '-tzvf' : '-tvf';
+			const [{ stdout: namesOut }, { stdout: verboseOut }] = await Promise.all([
+				execFileAsync('tar', [listFlag, archiveReal], {
+					timeout: ARCHIVE_CMD_TIMEOUT_MS,
+					maxBuffer: ARCHIVE_LIST_MAX_BUFFER,
+					windowsHide: true,
+				}),
+				execFileAsync('tar', [verboseFlag, archiveReal], {
+					timeout: ARCHIVE_CMD_TIMEOUT_MS,
+					maxBuffer: ARCHIVE_LIST_MAX_BUFFER,
+					windowsHide: true,
+				}),
+			]);
+			entryNames = namesOut
+				.split(/\r?\n/)
+				.map((l) => l.trimEnd())
+				.filter(Boolean);
+			const meta = inspectTarVerboseOutput(verboseOut);
+			if (meta.hasUnsafeEntryType) {
+				return {
+					ok: false,
+					error: 'Archive rejected: symbolic links, hard links, or special files inside archives are blocked for security.',
+					statusCode: 400,
+				};
+			}
+			const maxBytes = Math.max(MAX_EXTRACT_TOTAL_BYTES, getMaxUploadSizeBytes() * 5);
+			if (meta.totalUncompressedBytes > maxBytes) {
+				return {
+					ok: false,
+					error: `Archive rejected: uncompressed size exceeds maximum limit (${formatBytes(maxBytes)}).`,
+					statusCode: 400,
+				};
+			}
+		}
+	} catch (err) {
+		const execErr = err as NodeJS.ErrnoException & { stderr?: string };
+		if (execErr.code === 'ENOENT') {
+			const tool = kind === 'zip' ? 'unzip' : 'tar';
+			return {
+				ok: false,
+				error: `System extraction binary "${tool}" is not installed on this server.`,
+				statusCode: 501,
+			};
+		}
+		if (execErr.code === 'EACCES' || execErr.code === 'EPERM') {
+			return { ok: false, error: 'Permission denied inspecting archive.', statusCode: 403 };
+		}
+		return {
+			ok: false,
+			error: `Invalid or corrupted archive: ${(execErr.stderr || execErr.message || 'unable to inspect contents').trim().slice(0, 240)}`,
+			statusCode: 400,
+		};
+	}
+
+	if (entryNames.length === 0) {
+		return { ok: false, error: 'Archive is empty.', statusCode: 400 };
+	}
+	if (entryNames.length > MAX_ARCHIVE_ENTRIES) {
+		return {
+			ok: false,
+			error: `Archive rejected: contains ${entryNames.length} entries (limit is ${MAX_ARCHIVE_ENTRIES}).`,
+			statusCode: 400,
+		};
+	}
+
+	// Validate every single archive entry against Zip-Slip & root escape
+	for (const entry of entryNames) {
+		const check = validateArchiveEntryPath(entry, destReal, realHome);
+		if (!check.ok) {
+			return { ok: false, error: check.error, statusCode: 400 };
+		}
+	}
+
+	// Ensure destination directory exists after security checks succeed
+	try {
+		if (!destExists) {
+			fs.mkdirSync(destReal, { recursive: true });
+		}
+	} catch (err) {
+		const code = (err as NodeJS.ErrnoException)?.code;
+		return {
+			ok: false,
+			error: code === 'EACCES' || code === 'EPERM' ? 'Permission denied creating destination directory.' : 'Could not create extraction destination.',
+			statusCode: code === 'EACCES' || code === 'EPERM' ? 403 : 400,
+		};
+	}
+
+	const finalDestReal = fs.realpathSync(destReal);
+	if (!isPathWithinRealRoot(realHome, finalDestReal)) {
+		return { ok: false, error: 'Extraction destination escapes home directory.', statusCode: 403 };
+	}
+
+	// Step 2: Execute real extraction via execFile (strict argument arrays, zero shell)
+	try {
+		if (kind === 'zip') {
+			await execFileAsync('unzip', ['-o', '-q', archiveReal, '-d', finalDestReal], {
+				timeout: ARCHIVE_CMD_TIMEOUT_MS,
+				maxBuffer: ARCHIVE_LIST_MAX_BUFFER,
+				windowsHide: true,
+			});
+		} else {
+			const extractFlag = kind === 'tar.gz' ? '-xzf' : '-xf';
+			await execFileAsync(
+				'tar',
+				['--no-same-owner', '--no-same-permissions', extractFlag, archiveReal, '-C', finalDestReal],
+				{
+					timeout: ARCHIVE_CMD_TIMEOUT_MS,
+					maxBuffer: ARCHIVE_LIST_MAX_BUFFER,
+					windowsHide: true,
+				},
+			);
+		}
+	} catch (err) {
+		const execErr = err as NodeJS.ErrnoException & { stderr?: string };
+		if (execErr.code === 'ENOENT') {
+			const tool = kind === 'zip' ? 'unzip' : 'tar';
+			return {
+				ok: false,
+				error: `System extraction binary "${tool}" is not installed on this server.`,
+				statusCode: 501,
+			};
+		}
+		if (execErr.code === 'EACCES' || execErr.code === 'EPERM') {
+			return { ok: false, error: 'Permission denied writing extracted files.', statusCode: 403 };
+		}
+		return {
+			ok: false,
+			error: `Extraction failed: ${(execErr.stderr || execErr.message || 'unknown error').trim().slice(0, 240)}`,
+			statusCode: 500,
+		};
+	}
+
+	// Post-extraction ownership alignment when running via host CLI
+	for (const entry of entryNames) {
+		const topLevel = entry.replace(/\\/g, '/').split('/').filter(Boolean)[0];
+		if (!topLevel) continue;
+		const extractedTop = path.resolve(finalDestReal, topLevel);
+		if (extractedTop.startsWith(finalDestReal + path.sep) && fs.existsSync(extractedTop)) {
+			await applyTargetUserOwnership(extractedTop, safeUser, userHome, true);
+		}
+	}
+
+	return {
+		ok: true,
+		archiveName,
+		destination: toVirtualHomePath(userHome, finalDestReal, safeUser),
+		extractedCount: entryNames.length,
+	};
+}
+

@@ -303,14 +303,19 @@
 					:last-created-access-key="lastCreatedAccessKey"
 					:two-factor-status="twoFactorStatus"
 					:two-factor-setup="twoFactorSetup"
-					:two-factor-recovery-codes="twoFactorRecoveryCodes"
-					:two-factor-error="twoFactorError"
+					:twoFactorRecoveryCodes="twoFactorRecoveryCodes"
+					:twoFactorError="twoFactorError"
+					:file-upload-state="fileUploadState"
+					:extracting-file-path="extractingFilePath"
 					@navigate="selectView"
 					@open-modal="openModal"
 					@change-dir="handleChangeDir"
 					@edit-file="handleOpenEditFile"
 					@chmod-file="handleChmodFile"
 					@archive-dir="handleArchiveDir"
+					@upload-files="handleUploadFiles"
+					@extract-file="handleExtractArchive"
+					@clear-file-error="fileUploadState.error = ''"
 					@delete-file="handleDeleteFile"
 					@change-db-password="handleChangeDbPassword"
 					@delete-database="handleDeleteDatabase"
@@ -466,6 +471,7 @@ import {
 	apiDeleteUser,
 	apiDisable2fa,
 	apiEnable2fa,
+	apiExtractArchive,
 	apiFlushMailQueue,
 	apiGet2faStatus,
 	apiGetAuthStatus,
@@ -498,6 +504,7 @@ import {
 	apiUpdateMailAccount,
 	apiUpdateMailDomain,
 	apiUpdateServerSettings,
+	apiUploadFiles,
 	setPanelToken,
 } from '../lib/panelApi.js';
 import {
@@ -557,6 +564,15 @@ const editingFile = ref(null);
 const editingDomain = ref(null);
 const lastCreatedAccessKey = ref(null);
 const toastMessage = ref('');
+const fileUploadState = ref({
+	active: false,
+	percent: 0,
+	label: '',
+	loadedBytes: 0,
+	totalBytes: 0,
+	error: '',
+});
+const extractingFilePath = ref('');
 let toastTimer = null;
 let telemetryTimer = null;
 
@@ -1018,6 +1034,65 @@ async function handleArchiveDir(name) {
 	if (res.listing) realFiles.value = res.listing.entries || [];
 	else await loadDirectory(currentDir.value);
 	showToast(`Archive created: ${res.filename} (${res.size})`);
+}
+async function handleUploadFiles(files) {
+	const list = Array.from(files || []);
+	if (!list.length) return;
+	const label = list.length === 1 ? list[0].name : `${list.length} files`;
+	fileUploadState.value = {
+		active: true,
+		percent: 0,
+		label,
+		loadedBytes: 0,
+		totalBytes: list.reduce((sum, f) => sum + (f.size || 0), 0),
+		error: '',
+	};
+	const res = await apiUploadFiles(currentDir.value, list, ({ loaded, total, percent }) => {
+		fileUploadState.value = {
+			...fileUploadState.value,
+			percent,
+			loadedBytes: loaded,
+			totalBytes: total || fileUploadState.value.totalBytes,
+		};
+	});
+	if (!res.ok) {
+		fileUploadState.value = {
+			active: false,
+			percent: 0,
+			label: '',
+			loadedBytes: 0,
+			totalBytes: 0,
+			error: res.error || 'File upload failed.',
+		};
+		showToast(res.error || 'File upload failed.');
+		return;
+	}
+	fileUploadState.value = {
+		active: false,
+		percent: 100,
+		label: '',
+		loadedBytes: 0,
+		totalBytes: 0,
+		error: '',
+	};
+	if (res.listing) realFiles.value = res.listing.entries || [];
+	else await loadDirectory(currentDir.value);
+	const count = Array.isArray(res.uploaded) ? res.uploaded.length : list.length;
+	showToast(`Uploaded ${count} file${count === 1 ? '' : 's'} to ${currentDir.value}`);
+}
+async function handleExtractArchive({ path: filePath, targetDir }) {
+	fileUploadState.value = { ...fileUploadState.value, error: '' };
+	extractingFilePath.value = filePath;
+	const res = await apiExtractArchive(filePath, targetDir || '', currentDir.value);
+	extractingFilePath.value = '';
+	if (!res.ok) {
+		fileUploadState.value = { ...fileUploadState.value, error: res.error || 'Extraction failed.' };
+		showToast(res.error || 'Extraction failed.');
+		return;
+	}
+	if (res.listing) realFiles.value = res.listing.entries || [];
+	else await loadDirectory(currentDir.value);
+	showToast(`Extracted ${res.archiveName} (${res.extractedCount} entries) into ${res.destination}`);
 }
 async function handleDeleteFile(filePath) {
 	const res = await apiDeleteFileEntry(filePath);
