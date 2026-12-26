@@ -1,3 +1,13 @@
+<!--
+  docs/.vitepress/theme/components/dashboard/PanelSubViews.vue
+  SiliconPanel
+  Created by MD MAINUL HASAN on 17/12/2026.
+  Copyright (c) 2026 Silicon Empire Ltd. All rights reserved.
+  Website: https://siliconempire.co.uk/
+  Privacy Policy: https://siliconempire.co.uk/privacy%20policy/
+  Support: https://siliconempire.co.uk/support/
+  License: GPLv3
+-->
 <template>
 	<div class="sp-subview">
 		<!-- FILE MANAGER (Real On-Disk Workspace confined to /home/admin) -->
@@ -234,7 +244,9 @@
 							</td>
 						</tr>
 						<tr v-if="filteredDatabases.length === 0">
-							<td colspan="6" style="text-align: center; padding: 24px;">No databases match "{{ dbQuery }}".</td>
+							<td colspan="6" style="text-align: center; padding: 24px;">
+								{{ dbQuery ? `No databases match "${dbQuery}".` : 'No databases created yet.' }}
+							</td>
 						</tr>
 					</tbody>
 				</table>
@@ -359,7 +371,9 @@
 							</td>
 						</tr>
 						<tr v-if="filteredDomains.length === 0">
-							<td colspan="6" style="text-align: center; padding: 24px;">No domains match the current filter.</td>
+							<td colspan="6" style="text-align: center; padding: 24px;">
+								{{ domainQuery || domainFilter !== 'all' ? 'No domains match the current filter.' : 'No web domains configured yet.' }}
+							</td>
 						</tr>
 					</tbody>
 				</table>
@@ -436,14 +450,16 @@
 						<div style="margin-top: 6px;" data-testid="host-cli-bridge-status">
 							<span
 								class="sp-status-text"
-								:class="state.hostCliMode === 'live' ? 'sp-status-ok' : 'sp-status-warn'"
+								:class="state.hostCliMode === 'live' && state.hostCliAvailable ? 'sp-status-ok' : state.hostCliMode === 'disconnected' ? 'sp-status-err' : 'sp-status-warn'"
 							>
 								{{
-									state.hostCliMode === 'live'
+									state.hostCliMode === 'live' && state.hostCliAvailable
 										? `CLI Bridge Live (${state.hostBinDir || '/usr/local/siliconpanel/bin'})`
-										: state.hostCliMode === 'disabled'
-											? 'CLI Bridge Disabled (SQLite Only)'
-											: 'CLI Bridge: Managed Sandbox'
+										: state.hostCliMode === 'disconnected'
+											? 'CLI Bridge Disconnected'
+											: state.hostCliMode === 'disabled'
+												? 'CLI Bridge Disabled (SQLite Only)'
+												: 'CLI Bridge: Preview Mode'
 								}}
 							</span>
 						</div>
@@ -455,7 +471,7 @@
 				<div class="sp-view-header">
 					<div>
 						<h1 class="sp-view-title">System Services</h1>
-						<p class="sp-view-sub">Core daemons managed via Silicon Panel (live SQLite state)</p>
+						<p class="sp-view-sub">Core daemons managed via Silicon Panel (live systemd status)</p>
 					</div>
 					<button type="button" class="sp-btn sp-btn-ghost sp-btn-sm" @click="$emit('refresh-telemetry')">
 						<i class="fa-solid fa-arrows-rotate" aria-hidden="true"></i> Refresh Metrics
@@ -482,9 +498,9 @@
 								<td>
 									<span
 										class="sp-status-text"
-										:class="svc.status === 'running' ? 'sp-status-ok' : 'sp-status-warn'"
+										:class="svc.status === 'running' ? 'sp-status-ok' : svc.status === 'failed' ? 'sp-status-err' : svc.status === 'not-installed' ? 'sp-status-muted' : 'sp-status-warn'"
 									>
-										{{ svc.status === 'running' ? 'Running' : 'Stopped' }}
+										{{ svc.status === 'running' ? 'Running' : svc.status === 'failed' ? 'Failed' : svc.status === 'not-installed' ? 'Not installed' : 'Stopped' }}
 									</span>
 								</td>
 								<td style="text-align: right;">
@@ -492,6 +508,8 @@
 										<button
 											type="button"
 											class="sp-btn sp-btn-ghost sp-btn-sm"
+											:disabled="svc.status === 'not-installed'"
+											:title="svc.status === 'not-installed' ? 'Not installed on this server' : `Restart ${svc.name}`"
 											@click="$emit('restart-service', svc.id)"
 											:aria-label="`Restart ${svc.name}`"
 										>
@@ -500,6 +518,8 @@
 										<button
 											type="button"
 											class="sp-btn sp-btn-ghost sp-btn-sm"
+											:disabled="svc.status === 'not-installed'"
+											:title="svc.status === 'not-installed' ? 'Not installed on this server' : `${svc.status === 'running' ? 'Stop' : 'Start'} ${svc.name}`"
 											@click="$emit('toggle-service', svc.id)"
 											:aria-label="`${svc.status === 'running' ? 'Stop' : 'Start'} ${svc.name}`"
 										>
@@ -507,6 +527,9 @@
 										</button>
 									</div>
 								</td>
+							</tr>
+							<tr v-if="!(state.services && state.services.length)">
+								<td colspan="6" style="text-align: center; padding: 20px;">No managed services detected.</td>
 							</tr>
 						</tbody>
 					</table>
@@ -530,9 +553,9 @@
 							</tr>
 						</thead>
 						<tbody>
-							<tr v-for="nic in state.liveNetworkInterfaces" :key="`${nic.iface}-${nic.address}`">
+							<tr v-for="nic in state.liveNetworkInterfaces" :key="`${nic.iface}-${nic.ip || nic.address}`">
 								<td class="sp-mono" style="font-weight: 600;">{{ nic.iface }}</td>
-								<td class="sp-mono">{{ nic.address }}</td>
+								<td class="sp-mono">{{ nic.ip || nic.address }}</td>
 								<td class="sp-mono">{{ nic.netmask }}</td>
 							</tr>
 						</tbody>
@@ -636,8 +659,8 @@
 			<div v-if="isAdmin" class="sp-card">
 				<div class="sp-view-header">
 					<div>
-						<h2 class="sp-view-title">Security Shield &amp; Firewall</h2>
-						<p class="sp-view-sub">Security Shield 2.6 Active · Micro-kernel hardened · iptables &amp; Fail2Ban</p>
+						<h2 class="sp-view-title">Firewall Rules</h2>
+						<p class="sp-view-sub" data-testid="firewall-status-summary">{{ firewallSummaryText }}</p>
 					</div>
 					<button type="button" class="sp-btn sp-btn-primary" @click="$emit('open-modal', 'new-firewall')">
 						<i class="fa-solid fa-plus" aria-hidden="true"></i> Add Firewall Rule
@@ -690,6 +713,9 @@
 									</div>
 								</td>
 							</tr>
+							<tr v-if="!(state.firewallRules && state.firewallRules.length)">
+								<td colspan="7" style="text-align: center; padding: 20px;">No firewall rules configured yet.</td>
+							</tr>
 						</tbody>
 					</table>
 				</div>
@@ -699,7 +725,7 @@
 				<div class="sp-view-header">
 					<div>
 						<h2 class="sp-view-title" style="font-size: 16px;">Fail2Ban Banned IPs</h2>
-						<p class="sp-view-sub">Blocked addresses from SSH, Mail, and Web intrusion jails</p>
+						<p class="sp-view-sub" data-testid="fail2ban-status-summary">{{ fail2banSummaryText }}</p>
 					</div>
 				</div>
 				<div v-if="banError" class="sp-error-banner" style="margin-top: 12px;">{{ banError }}</div>
@@ -966,6 +992,38 @@ const diskPct = computed(() => {
 	const total = Number(props.state.diskTotalGb) || 1;
 	const used = Number(props.state.diskUsedGb) || 0;
 	return Math.min(100, Math.max(0, Math.round((used / total) * 100)));
+});
+
+const firewallSummaryText = computed(() => {
+	const backend = props.state.firewallBackend || 'none';
+	const status = props.state.firewallStatus || 'unknown';
+	if (props.state.hostCliMode !== 'live') {
+		return 'Preview mode · Rules are stored locally in SQLite until host CLI is enabled';
+	}
+	if (status === 'active') {
+		return `Firewall Active (${backend}) · ${(props.state.firewallRules || []).length} rule(s) loaded from host`;
+	}
+	if (status === 'inactive') {
+		return `Firewall Inactive (${backend}) · Enable UFW/iptables on host to enforce rules`;
+	}
+	return 'Firewall backend not detected on this host';
+});
+
+const fail2banSummaryText = computed(() => {
+	if (props.state.hostCliMode !== 'live') {
+		return 'Preview mode · Ban list stored locally until Fail2Ban host integration is enabled';
+	}
+	const f2b = props.state.fail2banStatus || 'not-installed';
+	const jails = props.state.fail2banJails || [];
+	if (f2b === 'active') {
+		return jails.length
+			? `Fail2Ban Active · Active jails: ${jails.join(', ')}`
+			: 'Fail2Ban Active · No active jails configured';
+	}
+	if (f2b === 'inactive') {
+		return 'Fail2Ban is installed but currently stopped';
+	}
+	return 'Fail2Ban is not installed on this server';
 });
 
 function submitEnable2fa() {

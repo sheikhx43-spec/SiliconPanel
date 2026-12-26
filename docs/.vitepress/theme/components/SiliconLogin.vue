@@ -3,6 +3,10 @@
   SiliconPanel
   Created by MD MAINUL HASAN on 17/12/2026.
   Copyright (c) 2026 Silicon Empire Ltd. All rights reserved.
+  Website: https://siliconempire.co.uk/
+  Privacy Policy: https://siliconempire.co.uk/privacy%20policy/
+  Support: https://siliconempire.co.uk/support/
+  License: GPLv3
 -->
 <template>
 	<div class="sp-shell sp-login-shell" :class="theme === 'dark' ? 'sp-theme-dark' : 'sp-theme-light'" :data-theme="theme">
@@ -10,14 +14,19 @@
 			<div class="sp-topbar-left">
 				<div class="sp-address-pill" title="Silicon Panel Secure Login Endpoint">
 					<i class="fa-solid fa-lock" aria-hidden="true"></i>
-					<span>https://panel.siliconpanel.com:8443/login/</span>
+					<span>{{ loginEndpointUrl }}</span>
 				</div>
 			</div>
 
 			<div class="sp-topbar-right">
-				<div class="sp-live-badge" aria-label="Node status live">
+				<div
+					class="sp-live-badge"
+					:class="nodeStatusBadge.className"
+					:aria-label="`Node status: ${nodeStatusBadge.label}`"
+					data-testid="login-node-status-badge"
+				>
 					<span class="sp-live-dot" aria-hidden="true"></span>
-					<span>LIVE NODE</span>
+					<span>{{ nodeStatusBadge.label }}</span>
 				</div>
 				<button
 					type="button"
@@ -190,7 +199,7 @@
 					</button>
 					<div v-if="showRecoveryHelp" class="sp-login-recovery-box">
 						<p>Reset a panel account password on your Linux host or configure <code>SILICON_ADMIN_PASSWORD</code> in server environment variables:</p>
-						<code>v-change-user-password admin 'NewSecurePassword'</code>
+						<code>sp-change-user-password admin 'NewSecurePassword'</code>
 					</div>
 				</div>
 
@@ -221,7 +230,7 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import '../styles/dashboard.css';
 import { apiGetAuthStatus, apiLogin, apiSetupAdmin, setPanelToken } from '../lib/panelApi.js';
 import { resolveTheme, SILICON_LOGO_URL, THEME_STORAGE_KEY } from '../lib/panelState.js';
@@ -229,6 +238,9 @@ import { resolveTheme, SILICON_LOGO_URL, THEME_STORAGE_KEY } from '../lib/panelS
 const theme = ref('dark');
 const loadingStatus = ref(true);
 const setupRequired = ref(false);
+const hostCliMode = ref('preview');
+const hostCliAvailable = ref(false);
+const loginEndpointUrl = ref('/login/');
 const username = ref('admin');
 const password = ref('');
 const confirmPassword = ref('');
@@ -239,7 +251,20 @@ const showRecoveryHelp = ref(false);
 const errorMessage = ref('');
 const submitting = ref(false);
 
+const nodeStatusBadge = computed(() => {
+	if (hostCliMode.value === 'live' && hostCliAvailable.value) {
+		return { label: 'LIVE NODE', className: '' };
+	}
+	if (hostCliMode.value === 'disconnected') {
+		return { label: 'DISCONNECTED', className: 'sp-badge-disconnected' };
+	}
+	return { label: 'PREVIEW MODE', className: 'sp-badge-preview' };
+});
+
 onMounted(async () => {
+	if (typeof window !== 'undefined' && window.location?.origin) {
+		loginEndpointUrl.value = `${window.location.origin}/login/`;
+	}
 	try {
 		const saved = localStorage.getItem(THEME_STORAGE_KEY);
 		theme.value = resolveTheme(saved);
@@ -251,6 +276,8 @@ onMounted(async () => {
 	const res = await apiGetAuthStatus();
 	loadingStatus.value = false;
 	if (res.ok) {
+		hostCliMode.value = res.hostCliMode || 'preview';
+		hostCliAvailable.value = Boolean(res.hostCliAvailable);
 		if (res.authenticated && typeof window !== 'undefined') {
 			window.location.assign('/');
 			return;

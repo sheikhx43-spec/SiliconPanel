@@ -3,6 +3,10 @@
  * SiliconPanel
  * Created by MD MAINUL HASAN on 24/12/2026.
  * Copyright (c) 2026 Silicon Empire Ltd. All rights reserved.
+ * Website: https://siliconempire.co.uk/
+ * Privacy Policy: https://siliconempire.co.uk/privacy%20policy/
+ * Support: https://siliconempire.co.uk/support/
+ * License: GPLv3
  */
 
 .sp-shell {
@@ -47,6 +51,8 @@
 	--sp-badge-warn-text: #fbbf24;
 	--sp-badge-err-bg: rgba(239, 68, 68, 0.14);
 	--sp-badge-err-text: #f87171;
+	--sp-badge-muted-bg: rgba(148, 163, 184, 0.14);
+	--sp-badge-muted-text: #94a3b8;
 	--sp-input-bg: #0d1119;
 	--sp-modal-backdrop: rgba(4, 6, 12, 0.72);
 	background-color: var(--sp-bg);
@@ -84,6 +90,8 @@
 	--sp-badge-warn-text: #b45309;
 	--sp-badge-err-bg: #fef2f2;
 	--sp-badge-err-text: #b91c1c;
+	--sp-badge-muted-bg: #f1f5f9;
+	--sp-badge-muted-text: #64748b;
 	--sp-input-bg: #ffffff;
 	--sp-modal-backdrop: rgba(15, 23, 42, 0.45);
 	background-color: var(--sp-bg);
@@ -172,6 +180,18 @@
 	font-weight: 600;
 	letter-spacing: 0.06em;
 	white-space: nowrap;
+}
+
+.sp-live-badge.sp-badge-preview {
+	background-color: var(--sp-badge-warn-bg);
+	border-color: rgba(245, 158, 11, 0.35);
+	color: var(--sp-badge-warn-text);
+}
+
+.sp-live-badge.sp-badge-disconnected {
+	background-color: var(--sp-badge-err-bg);
+	border-color: rgba(239, 68, 68, 0.35);
+	color: var(--sp-badge-err-text);
 }
 
 .sp-live-dot {
@@ -826,6 +846,12 @@
 	font-size: 12px;
 }
 
+.sp-btn:disabled {
+	opacity: 0.45;
+	cursor: not-allowed;
+	pointer-events: auto;
+}
+
 .sp-table-wrap {
 	width: 100%;
 	overflow-x: auto;
@@ -890,6 +916,11 @@
 .sp-status-err {
 	background-color: var(--sp-badge-err-bg);
 	color: var(--sp-badge-err-text);
+}
+
+.sp-status-muted {
+	background-color: var(--sp-badge-muted-bg);
+	color: var(--sp-badge-muted-text);
 }
 
 /* Modal */

@@ -1,129 +1,130 @@
-# install/common/security/siliconpanel.sudoers
+# /etc/sudoers.d/siliconpanel
 # SiliconPanel
-# Created by MD MAINUL HASAN on 24/12/2026.
+# Creator: MD MAINUL HASAN
 # Copyright (c) 2026 Silicon Empire Ltd. All rights reserved.
+# Website: https://siliconempire.co.uk/
+# Privacy Policy: https://siliconempire.co.uk/privacy%20policy/
+# Support: https://siliconempire.co.uk/support/
+# License: GPLv3
 #
-# Silicon Panel — Least-Privilege Sudoers Policy
-# Powered by Silicon Empire Ltd · Authored by MD MAINUL HASAN · GPLv3
-#
-# Install with:
-#   install -m 0440 -o root -g root siliconpanel.sudoers /etc/sudoers.d/siliconpanel
-#   visudo -cf /etc/sudoers.d/siliconpanel
-#
-# Grants the unprivileged `siliconpanel` Node.js daemon passwordless execution
-# strictly for allowlisted provisioning binaries under /usr/local/siliconpanel/bin.
-# No arbitrary shells, editors, package managers, or wildcard paths are permitted.
+# Least-privilege sudoers policy for the non-root `siliconpanel` service account.
+# Grants passwordless execution ONLY to explicitly allowlisted Silicon Panel
+# provisioning binaries in /usr/local/siliconpanel/bin/ (no wildcards, no shell).
 
 Defaults:siliconpanel !requiretty
-Defaults:siliconpanel env_reset
-Defaults:siliconpanel secure_path="/usr/local/siliconpanel/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-Defaults:siliconpanel log_output
+Defaults:siliconpanel secure_path="/usr/local/siliconpanel/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
-Cmnd_Alias SILICONPANEL_USERS = \
+Cmnd_Alias SILICONPANEL_HOST_CMDS = \
     /usr/local/siliconpanel/bin/sp-add-user, \
     /usr/local/siliconpanel/bin/sp-delete-user, \
     /usr/local/siliconpanel/bin/sp-suspend-user, \
     /usr/local/siliconpanel/bin/sp-unsuspend-user, \
     /usr/local/siliconpanel/bin/sp-change-user-password, \
+    /usr/local/siliconpanel/bin/sp-change-user-contact, \
+    /usr/local/siliconpanel/bin/sp-change-user-package, \
+    /usr/local/siliconpanel/bin/sp-change-user-role, \
+    /usr/local/siliconpanel/bin/sp-change-user-shell, \
+    /usr/local/siliconpanel/bin/sp-change-user-language, \
+    /usr/local/siliconpanel/bin/sp-add-user-package, \
+    /usr/local/siliconpanel/bin/sp-delete-user-package, \
+    /usr/local/siliconpanel/bin/sp-add-access-key, \
+    /usr/local/siliconpanel/bin/sp-delete-access-key, \
     /usr/local/siliconpanel/bin/sp-add-user-ssh-key, \
     /usr/local/siliconpanel/bin/sp-delete-user-ssh-key, \
-    /usr/local/siliconpanel/bin/sp-rebuild-user
-
-Cmnd_Alias SILICONPANEL_WEB = \
     /usr/local/siliconpanel/bin/sp-add-web-domain, \
-    /usr/local/siliconpanel/bin/sp-change-web-domain-tpl, \
-    /usr/local/siliconpanel/bin/sp-change-web-domain-backend-tpl, \
-    /usr/local/siliconpanel/bin/sp-change-web-domain-ipv6, \
-    /usr/local/siliconpanel/bin/sp-add-letsencrypt-domain, \
-    /usr/local/siliconpanel/bin/sp-delete-web-domain-ssl, \
-    /usr/local/siliconpanel/bin/sp-add-web-domain-ssl-http3, \
-    /usr/local/siliconpanel/bin/sp-delete-web-domain-ssl-http3, \
+    /usr/local/siliconpanel/bin/sp-delete-web-domain, \
     /usr/local/siliconpanel/bin/sp-suspend-web-domain, \
     /usr/local/siliconpanel/bin/sp-unsuspend-web-domain, \
-    /usr/local/siliconpanel/bin/sp-delete-web-domain, \
-    /usr/local/siliconpanel/bin/sp-add-web-domain-ftp, \
-    /usr/local/siliconpanel/bin/sp-change-web-domain-ftp-password, \
-    /usr/local/siliconpanel/bin/sp-delete-web-domain-ftp, \
+    /usr/local/siliconpanel/bin/sp-add-web-domain-ssl, \
+    /usr/local/siliconpanel/bin/sp-delete-web-domain-ssl, \
+    /usr/local/siliconpanel/bin/sp-add-letsencrypt-domain, \
+    /usr/local/siliconpanel/bin/sp-change-web-domain-backend-tpl, \
+    /usr/local/siliconpanel/bin/sp-change-web-domain-tpl, \
+    /usr/local/siliconpanel/bin/sp-change-web-domain-proxy-tpl, \
+    /usr/local/siliconpanel/bin/sp-add-web-domain-alias, \
+    /usr/local/siliconpanel/bin/sp-delete-web-domain-alias, \
     /usr/local/siliconpanel/bin/sp-add-web-domain-redirect, \
     /usr/local/siliconpanel/bin/sp-delete-web-domain-redirect, \
-    /usr/local/siliconpanel/bin/sp-add-web-domain-quick-install, \
-    /usr/local/siliconpanel/bin/sp-delete-user-wp-cli
-
-Cmnd_Alias SILICONPANEL_DATA_DNS_MAIL = \
+    /usr/local/siliconpanel/bin/sp-add-web-domain-ftp, \
+    /usr/local/siliconpanel/bin/sp-delete-web-domain-ftp, \
+    /usr/local/siliconpanel/bin/sp-change-web-domain-ftp-password, \
+    /usr/local/siliconpanel/bin/sp-change-web-domain-ftp-path, \
+    /usr/local/siliconpanel/bin/sp-quick-install-app, \
     /usr/local/siliconpanel/bin/sp-add-database, \
-    /usr/local/siliconpanel/bin/sp-change-database-password, \
     /usr/local/siliconpanel/bin/sp-delete-database, \
-    /usr/local/siliconpanel/bin/sp-add-sys-pma-restrict, \
-    /usr/local/siliconpanel/bin/sp-delete-sys-pma-restrict, \
+    /usr/local/siliconpanel/bin/sp-suspend-database, \
+    /usr/local/siliconpanel/bin/sp-unsuspend-database, \
+    /usr/local/siliconpanel/bin/sp-change-database-password, \
+    /usr/local/siliconpanel/bin/sp-change-database-user, \
+    /usr/local/siliconpanel/bin/sp-add-mail-domain, \
+    /usr/local/siliconpanel/bin/sp-delete-mail-domain, \
+    /usr/local/siliconpanel/bin/sp-suspend-mail-domain, \
+    /usr/local/siliconpanel/bin/sp-unsuspend-mail-domain, \
+    /usr/local/siliconpanel/bin/sp-add-mail-domain-antivirus, \
+    /usr/local/siliconpanel/bin/sp-delete-mail-domain-antivirus, \
+    /usr/local/siliconpanel/bin/sp-add-mail-domain-antispam, \
+    /usr/local/siliconpanel/bin/sp-delete-mail-domain-antispam, \
+    /usr/local/siliconpanel/bin/sp-add-mail-domain-dkim, \
+    /usr/local/siliconpanel/bin/sp-delete-mail-domain-dkim, \
+    /usr/local/siliconpanel/bin/sp-add-mail-domain-ssl, \
+    /usr/local/siliconpanel/bin/sp-delete-mail-domain-ssl, \
+    /usr/local/siliconpanel/bin/sp-add-mail-domain-catchall, \
+    /usr/local/siliconpanel/bin/sp-delete-mail-domain-catchall, \
+    /usr/local/siliconpanel/bin/sp-change-mail-domain-catchall, \
+    /usr/local/siliconpanel/bin/sp-add-mail-account, \
+    /usr/local/siliconpanel/bin/sp-delete-mail-account, \
+    /usr/local/siliconpanel/bin/sp-suspend-mail-account, \
+    /usr/local/siliconpanel/bin/sp-unsuspend-mail-account, \
+    /usr/local/siliconpanel/bin/sp-change-mail-account-password, \
+    /usr/local/siliconpanel/bin/sp-change-mail-account-quota, \
+    /usr/local/siliconpanel/bin/sp-add-mail-account-alias, \
+    /usr/local/siliconpanel/bin/sp-delete-mail-account-alias, \
+    /usr/local/siliconpanel/bin/sp-add-mail-account-forward, \
+    /usr/local/siliconpanel/bin/sp-delete-mail-account-forward, \
+    /usr/local/siliconpanel/bin/sp-add-mail-account-autoreply, \
+    /usr/local/siliconpanel/bin/sp-delete-mail-account-autoreply, \
+    /usr/local/siliconpanel/bin/sp-delete-sys-mail-queue, \
+    /usr/local/siliconpanel/bin/sp-add-dns-domain, \
+    /usr/local/siliconpanel/bin/sp-delete-dns-domain, \
     /usr/local/siliconpanel/bin/sp-add-dns-record, \
     /usr/local/siliconpanel/bin/sp-change-dns-record, \
     /usr/local/siliconpanel/bin/sp-delete-dns-record, \
-    /usr/local/siliconpanel/bin/sp-change-dns-domain-ipv6, \
-    /usr/local/siliconpanel/bin/sp-add-mail-domain, \
-    /usr/local/siliconpanel/bin/sp-change-mail-domain-catchall, \
-    /usr/local/siliconpanel/bin/sp-add-mail-domain-dkim, \
-    /usr/local/siliconpanel/bin/sp-delete-mail-domain-dkim, \
-    /usr/local/siliconpanel/bin/sp-add-mail-domain-ssl-http3, \
-    /usr/local/siliconpanel/bin/sp-delete-mail-domain-ssl-http3, \
-    /usr/local/siliconpanel/bin/sp-suspend-mail-domain, \
-    /usr/local/siliconpanel/bin/sp-unsuspend-mail-domain, \
-    /usr/local/siliconpanel/bin/sp-delete-mail-domain, \
-    /usr/local/siliconpanel/bin/sp-add-mail-account, \
-    /usr/local/siliconpanel/bin/sp-change-mail-account-password, \
-    /usr/local/siliconpanel/bin/sp-change-mail-account-quota, \
-    /usr/local/siliconpanel/bin/sp-suspend-mail-account, \
-    /usr/local/siliconpanel/bin/sp-unsuspend-mail-account, \
-    /usr/local/siliconpanel/bin/sp-delete-mail-account, \
-    /usr/local/siliconpanel/bin/sp-add-mail-account-alias, \
-    /usr/local/siliconpanel/bin/sp-add-mail-account-forward, \
-    /usr/local/siliconpanel/bin/sp-add-mail-account-autoreply, \
-    /usr/local/siliconpanel/bin/sp-delete-mail-account-autoreply, \
-    /usr/local/siliconpanel/bin/sp-add-sys-mail-dnsbl, \
-    /usr/local/siliconpanel/bin/sp-delete-sys-mail-dnsbl, \
-    /usr/local/siliconpanel/bin/sp-list-sys-mail-dnsbl, \
-    /usr/local/siliconpanel/bin/sp-list-sys-mail-queue, \
-    /usr/local/siliconpanel/bin/sp-delete-mail-queue-all
-
-Cmnd_Alias SILICONPANEL_SYS = \
+    /usr/local/siliconpanel/bin/sp-sync-dns-cluster, \
     /usr/local/siliconpanel/bin/sp-add-cron-job, \
+    /usr/local/siliconpanel/bin/sp-delete-cron-job, \
     /usr/local/siliconpanel/bin/sp-suspend-cron-job, \
     /usr/local/siliconpanel/bin/sp-unsuspend-cron-job, \
-    /usr/local/siliconpanel/bin/sp-delete-cron-job, \
+    /usr/local/siliconpanel/bin/sp-add-firewall-rule, \
+    /usr/local/siliconpanel/bin/sp-delete-firewall-rule, \
+    /usr/local/siliconpanel/bin/sp-suspend-firewall-rule, \
+    /usr/local/siliconpanel/bin/sp-unsuspend-firewall-rule, \
+    /usr/local/siliconpanel/bin/sp-add-firewall-ban, \
+    /usr/local/siliconpanel/bin/sp-delete-firewall-ban, \
+    /usr/local/siliconpanel/bin/sp-add-sys-ip, \
+    /usr/local/siliconpanel/bin/sp-delete-sys-ip, \
     /usr/local/siliconpanel/bin/sp-backup-user, \
     /usr/local/siliconpanel/bin/sp-restore-user, \
     /usr/local/siliconpanel/bin/sp-delete-user-backup, \
-    /usr/local/siliconpanel/bin/sp-add-firewall-rule, \
-    /usr/local/siliconpanel/bin/sp-suspend-firewall-rule, \
-    /usr/local/siliconpanel/bin/sp-unsuspend-firewall-rule, \
-    /usr/local/siliconpanel/bin/sp-delete-firewall-rule, \
-    /usr/local/siliconpanel/bin/sp-add-firewall-rule-ipv6, \
-    /usr/local/siliconpanel/bin/sp-change-firewall-ipv6-rule, \
-    /usr/local/siliconpanel/bin/sp-suspend-firewall-rule-ipv6, \
-    /usr/local/siliconpanel/bin/sp-unsuspend-firewall-rule-ipv6, \
-    /usr/local/siliconpanel/bin/sp-delete-firewall-rule-ipv6, \
-    /usr/local/siliconpanel/bin/sp-list-firewall-ipv6, \
-    /usr/local/siliconpanel/bin/sp-update-firewall-ipv6, \
-    /usr/local/siliconpanel/bin/sp-add-firewall-ban, \
-    /usr/local/siliconpanel/bin/sp-delete-firewall-ban, \
-    /usr/local/siliconpanel/bin/sp-restart-service, \
-    /usr/local/siliconpanel/bin/sp-stop-service, \
     /usr/local/siliconpanel/bin/sp-start-service, \
-    /usr/local/siliconpanel/bin/sp-add-sys-ip, \
-    /usr/local/siliconpanel/bin/sp-delete-sys-ip, \
-    /usr/local/siliconpanel/bin/sp-list-network, \
-    /usr/local/siliconpanel/bin/sp-list-sys-inventory, \
-    /usr/local/siliconpanel/bin/sp-add-user-package, \
-    /usr/local/siliconpanel/bin/sp-delete-user-package, \
-    /usr/local/siliconpanel/bin/sp-update-sys-hestia-all, \
-    /usr/local/siliconpanel/bin/sp-change-sys-hostname, \
-    /usr/local/siliconpanel/bin/sp-change-sys-config-value, \
-    /usr/local/siliconpanel/bin/sp-purge-nginx-cache, \
+    /usr/local/siliconpanel/bin/sp-stop-service, \
+    /usr/local/siliconpanel/bin/sp-restart-service, \
     /usr/local/siliconpanel/bin/sp-restart-web, \
-    /usr/local/siliconpanel/bin/sp-update-host-certificate, \
-    /usr/local/siliconpanel/bin/sp-sync-dns-cluster, \
-    /usr/local/siliconpanel/bin/sp-update-sys-queue, \
+    /usr/local/siliconpanel/bin/sp-restart-proxy, \
+    /usr/local/siliconpanel/bin/sp-restart-dns, \
+    /usr/local/siliconpanel/bin/sp-restart-mail, \
+    /usr/local/siliconpanel/bin/sp-restart-ftp, \
+    /usr/local/siliconpanel/bin/sp-restart-cron, \
     /usr/local/siliconpanel/bin/sp-restart-system, \
-    /usr/local/siliconpanel/bin/sp-add-access-key, \
-    /usr/local/siliconpanel/bin/sp-delete-access-key
+    /usr/local/siliconpanel/bin/sp-purge-nginx-cache, \
+    /usr/local/siliconpanel/bin/sp-update-host-certificate, \
+    /usr/local/siliconpanel/bin/sp-update-sys-queue, \
+    /usr/local/siliconpanel/bin/sp-change-sys-hostname, \
+    /usr/local/siliconpanel/bin/sp-change-sys-port, \
+    /usr/local/siliconpanel/bin/sp-change-sys-timezone, \
+    /usr/local/siliconpanel/bin/sp-change-sys-php, \
+    /usr/local/siliconpanel/bin/sp-change-sys-config-value, \
+    /usr/local/siliconpanel/bin/sp-change-sys-service-config, \
+    /usr/local/siliconpanel/bin/sp-update-sys, \
+    /usr/local/siliconpanel/bin/sp-rebuild-user
 
-siliconpanel ALL=(root) NOPASSWD: SILICONPANEL_USERS, SILICONPANEL_WEB, SILICONPANEL_DATA_DNS_MAIL, SILICONPANEL_SYS
+siliconpanel ALL=(root) NOPASSWD: SILICONPANEL_HOST_CMDS

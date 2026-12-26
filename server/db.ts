@@ -1,10 +1,15 @@
 // server/db.ts
 // SiliconPanel
-// Created by MD MAINUL HASAN on 17/12/2026.
+// Creator: MD MAINUL HASAN
 // Copyright (c) 2026 Silicon Empire Ltd. All rights reserved.
+// Website: https://siliconempire.co.uk/
+// Privacy Policy: https://siliconempire.co.uk/privacy%20policy/
+// Support: https://siliconempire.co.uk/support/
+// License: GPLv3
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
@@ -28,10 +33,19 @@ import {
 	verifyTotpCode,
 } from './security.ts';
 import {
+	collectHostFail2Ban,
+	collectHostFirewallRules,
+	collectHostIpAddresses,
+	collectHostServices,
+	collectHostUpdates,
 	executeHostCliBatch,
 	type HostCliBatchResult,
 	type HostCliCommand,
+	isDemoModeEnabled,
 	isHostCliEnabled,
+	MANAGED_SERVICE_SPECS,
+	PANEL_VERSION,
+	PANEL_VERSION_TAG,
 	readLiveTelemetry,
 } from './systemBridge.ts';
 
@@ -481,254 +495,125 @@ export function appendAuthLog(
 	).run(makeId('auth'), username, ip, agent, status, shortTime(), nowIso());
 }
 
-const DEFAULT_SERVER_SETTINGS = {
-	host: 'node-01.siliconempire.vps',
-	panelPort: 8443,
-	timezone: 'UTC',
-	language: 'en',
-	releaseBranch: 'stable',
-	phpCli: '8.3',
-	phpVersions: ['8.2', '8.3', '8.4'],
-	webmail: 'Roundcube',
-	dbAlias: 'phpmyadmin',
-	pmaSso: true,
-	smtpRelayEnabled: false,
-	smtpRelayHost: 'smtp.siliconempire.io:587',
-	clamavEnabled: true,
-	spamassassinEnabled: true,
-	dnsClusterEnabled: false,
-	dnsClusterHost: 'ns2.siliconempire.io',
-	backupCompression: 'zstd',
-	backupRetention: 3,
-	remoteBackupType: 'sftp',
-	remoteBackupHost: 'backup-01.siliconempire.io',
-	sshJail: true,
-	sftpJail: true,
-	systemQuota: true,
-	cgroupsEnabled: false,
-	webTerminalEnabled: true,
-	webTerminalPort: 8085,
-	fileManagerEnabled: true,
-	autoUpdates: true,
-	apiEnabled: true,
-	apiAllowedIps: '127.0.0.1, 198.51.100.24',
-	demoMode: false,
-};
+function buildDefaultServerSettings() {
+	return {
+		host: os.hostname(),
+		panelPort: 8443,
+		timezone: 'UTC',
+		language: 'en',
+		releaseBranch: 'stable',
+		phpCli: '8.3',
+		phpVersions: ['8.2', '8.3', '8.4'],
+		webmail: 'Roundcube',
+		dbAlias: 'phpmyadmin',
+		pmaSso: true,
+		smtpRelayEnabled: false,
+		smtpRelayHost: '',
+		clamavEnabled: false,
+		spamassassinEnabled: false,
+		dnsClusterEnabled: false,
+		dnsClusterHost: '',
+		backupCompression: 'zstd',
+		backupRetention: 3,
+		remoteBackupType: 'sftp',
+		remoteBackupHost: '',
+		sshJail: true,
+		sftpJail: true,
+		systemQuota: true,
+		cgroupsEnabled: false,
+		webTerminalEnabled: false,
+		webTerminalPort: 8085,
+		fileManagerEnabled: true,
+		autoUpdates: true,
+		apiEnabled: true,
+		apiAllowedIps: '127.0.0.1',
+		demoMode: isDemoModeEnabled(),
+	};
+}
+
+const DEFAULT_SERVER_SETTINGS = buildDefaultServerSettings();
 
 function seedIfEmpty(db: DatabaseSync): void {
 	const seeded = getKv(db, 'seeded_v1');
 	if (seeded === 'true') return;
 
-	setKv(db, 'server_settings', JSON.stringify(DEFAULT_SERVER_SETTINGS));
+	const initialSettings = buildDefaultServerSettings();
+	setKv(db, 'server_settings', JSON.stringify(initialSettings));
 
 	const ts = nowIso();
-	// Users
+	// Essential root administrator account (password must be set via first-run setup or SILICON_ADMIN_PASSWORD)
 	db.prepare(
 		'INSERT OR IGNORE INTO users (id, username, email, role, pkg, status, password_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-	).run('usr-1', 'admin', 'admin@siliconempire.io', 'Administrator', 'default', 'active', '', ts);
-	db.prepare(
-		'INSERT OR IGNORE INTO users (id, username, email, role, pkg, status, password_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-	).run('usr-2', 'deploy', 'deploy@siliconempire.io', 'User', 'production', 'active', '', ts);
+	).run('usr-1', 'admin', '', 'Administrator', 'default', 'active', '', ts);
 
-	// Domains
-	const seedDomains = [
-		['dom-1', 'siliconpanel.com', '198.51.100.24', '8.3', 'default', 1, 'active', 0.9, 268, 16.4, JSON.stringify(['panel.siliconpanel.com', 'docs.siliconpanel.com'])],
-		['dom-2', 'siliconempire.io', '198.51.100.24', '8.3', 'hosting', 1, 'active', 0.6, 124, 9.8, JSON.stringify(['api.siliconempire.io'])],
-		['dom-3', 'demos.siliconpanel.com', '198.51.100.24', '8.2', 'default', 1, 'active', 0.3, 60, 3.8, JSON.stringify([])],
-	];
-	const insDom = db.prepare(
-		'INSERT OR IGNORE INTO domains (id, domain, ip, php_version, web_template, ssl, status, disk_gb, visitors_today, bandwidth_gb, subdomains_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-	);
-	for (const d of seedDomains) insDom.run(...d);
-
-	// Databases
-	const seedDbs = [
-		['db-1', 'admin_silicon_core', 'admin_core', 'localhost', 142, 'MariaDB 10.11'],
-		['db-2', 'admin_empire_crm', 'admin_crm', 'localhost', 88, 'MariaDB 10.11'],
-		['db-3', 'admin_wp_portal', 'admin_wp', 'localhost', 64, 'MariaDB 10.11'],
-		['db-4', 'admin_analytics', 'admin_metrics', 'localhost', 51, 'MariaDB 10.11'],
-		['db-5', 'admin_mail_store', 'admin_mail', 'localhost', 29, 'MariaDB 10.11'],
-	];
-	const insDb = db.prepare(
-		'INSERT OR IGNORE INTO databases (id, name, db_user, db_pass_hash, host, size_mb, engine, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-	);
-	for (const row of seedDbs) insDb.run(row[0], row[1], row[2], '', row[3], row[4], row[5], ts);
-
-	// Mail Domains
-	const insMD = db.prepare(
-		'INSERT OR IGNORE INTO mail_domains (id, domain, anti_virus, spam_filter, dkim, ssl, webmail, catch_all, rate_limit, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-	);
-	insMD.run('mdom-1', 'siliconpanel.com', 1, 1, 1, 1, 'Roundcube', '', 200, 'active');
-	insMD.run('mdom-2', 'siliconempire.io', 1, 1, 1, 1, 'Roundcube', 'admin@siliconempire.io', 500, 'active');
-	insMD.run('mdom-3', 'demos.siliconpanel.com', 1, 1, 0, 0, 'Roundcube', '', 100, 'active');
-
-	// Mail Accounts (seed mailboxes have no plaintext hardcoded secret; admin sets password or uses authenticated SSO)
-	const insMA = db.prepare(
-		'INSERT OR IGNORE INTO mail_accounts (id, email, domain, password_hash, quota_mb, unlimited_quota, used_mb, rate_limit, status, aliases_json, forward_to_json, do_not_store_forwarded, auto_reply_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-	);
-	insMA.run(
-		'mail-1',
-		'demos@siliconpanel.com',
-		'siliconpanel.com',
-		'',
-		2048,
-		0,
-		184,
-		200,
-		'active',
-		JSON.stringify(['hello@siliconpanel.com']),
-		JSON.stringify([]),
-		0,
-		JSON.stringify({ enabled: false, subject: '', message: '' }),
-	);
-	insMA.run(
-		'mail-2',
-		'admin@siliconempire.io',
-		'siliconempire.io',
-		'',
-		5120,
-		0,
-		640,
-		500,
-		'active',
-		JSON.stringify(['root@siliconempire.io', 'ops@siliconempire.io']),
-		JSON.stringify(['demos@siliconpanel.com']),
-		0,
-		JSON.stringify({
-			enabled: true,
-			subject: 'Silicon Empire Support Received',
-			message: 'Thank you for contacting Silicon Empire Ltd. Our operations desk will respond within 2 hours.',
-		}),
-	);
-	insMA.run(
-		'mail-3',
-		'alerts@demos.siliconpanel.com',
-		'demos.siliconpanel.com',
-		'',
-		1024,
-		0,
-		42,
-		100,
-		'active',
-		JSON.stringify([]),
-		JSON.stringify(['admin@siliconempire.io']),
-		0,
-		JSON.stringify({ enabled: false, subject: '', message: '' }),
-	);
-
-	// Mail Messages
-	const insMsg = db.prepare(
-		'INSERT OR IGNORE INTO mail_messages (id, account_email, folder, from_addr, to_addr, subject, body, unread, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-	);
-	insMsg.run('msg-101', 'demos@siliconpanel.com', 'inbox', 'billing@siliconempire.io', 'demos@siliconpanel.com', 'Invoice #SP-4821 Paid', 'Your monthly dedicated node renewal has cleared cleanly on node-01.siliconempire.vps.', 1, ts);
-	insMsg.run('msg-102', 'demos@siliconpanel.com', 'inbox', 'alerts@node-01.siliconempire.vps', 'demos@siliconpanel.com', 'SSL Certificate Renewed', 'Let’s Encrypt TLS certificate for siliconpanel.com renewed cleanly.', 1, ts);
-	insMsg.run('msg-103', 'demos@siliconpanel.com', 'inbox', 'ops@siliconempire.io', 'demos@siliconpanel.com', 'Backup Verification Passed', 'Latest SQLite & Home directory backup snapshot checksum verified OK.', 1, ts);
-	insMsg.run('msg-201', 'admin@siliconempire.io', 'inbox', 'security@siliconempire.io', 'admin@siliconempire.io', 'Fail2Ban Daily Summary', '14 SSH probes mitigated on node-01.siliconempire.vps.', 1, ts);
-
-	// FTP Accounts
-	const insFtp = db.prepare(
-		'INSERT OR IGNORE INTO ftp_accounts (id, username, domain, path, password_hash, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-	);
-	insFtp.run('ftp-1', 'admin_deploy', 'siliconpanel.com', '/home/admin/web/siliconpanel.com/public_html', '', 'active', ts);
-	insFtp.run('ftp-2', 'admin_media', 'siliconempire.io', '/home/admin/web/siliconempire.io/public_html', '', 'active', ts);
-
-	// DNS Records
-	const insDns = db.prepare(
-		'INSERT OR IGNORE INTO dns_records (id, domain, record, type, value, ttl) VALUES (?, ?, ?, ?, ?, ?)',
-	);
-	insDns.run('dns-1', 'siliconpanel.com', '@', 'A', '198.51.100.24', 14400);
-	insDns.run('dns-2', 'siliconpanel.com', 'www', 'CNAME', 'siliconpanel.com', 14400);
-	insDns.run('dns-3', 'siliconpanel.com', 'mail', 'MX', 'mail.siliconpanel.com', 14400);
-	insDns.run('dns-4', 'siliconempire.io', '@', 'A', '198.51.100.24', 14400);
-
-	// Redirects
-	const insRed = db.prepare(
-		'INSERT OR IGNORE INTO redirects (id, source, target, code) VALUES (?, ?, ?, ?)',
-	);
-	insRed.run('red-1', 'http://siliconpanel.com', 'https://siliconpanel.com', '301');
-	insRed.run('red-2', 'https://www.siliconempire.io', 'https://siliconempire.io', '301');
-
-	// Cron Jobs
-	const insCron = db.prepare(
-		'INSERT OR IGNORE INTO cron_jobs (id, schedule, label, command, status) VALUES (?, ?, ?, ?, ?)',
-	);
-	insCron.run('cron-1', '0 3 * * *', 'Nightly Backup Sync', 'v-backup-users', 'active');
-	insCron.run('cron-2', '*/15 * * * *', 'SSL Renewal Check', 'v-update-letsencrypt-ssl', 'active');
-	insCron.run('cron-3', '0 * * * *', 'Update RRD Telemetry', 'v-update-sys-rrd', 'active');
-
-	// Firewall Rules
-	const insFw = db.prepare(
-		'INSERT OR IGNORE INTO firewall_rules (id, action, protocol, port, source, comment, enabled) VALUES (?, ?, ?, ?, ?, ?, ?)',
-	);
-	insFw.run('fw-1', 'ACCEPT', 'TCP', '8443', '0.0.0.0/0', 'Silicon Panel HTTPS', 1);
-	insFw.run('fw-2', 'ACCEPT', 'TCP', '80,443', '0.0.0.0/0', 'Web HTTP/HTTPS', 1);
-	insFw.run('fw-3', 'ACCEPT', 'TCP', '22', '0.0.0.0/0', 'OpenSSH', 1);
-	insFw.run('fw-4', 'ACCEPT', 'TCP', '25,465,587,993', '0.0.0.0/0', 'Exim4 & Dovecot Mail', 1);
-
-	// Fail2Ban Bans
-	db.prepare(
-		'INSERT OR IGNORE INTO firewall_bans (id, ip, chain, reason, banned_at) VALUES (?, ?, ?, ?, ?)',
-	).run('ban-1', '185.220.101.42', 'SSH', 'Repeated failed SSH auth', '2h ago');
-	db.prepare(
-		'INSERT OR IGNORE INTO firewall_bans (id, ip, chain, reason, banned_at) VALUES (?, ?, ?, ?, ?)',
-	).run('ban-2', '91.240.118.17', 'MAIL', 'SMTP relay probe', '5h ago');
-
-	// Services
-	const seedServices = [
-		['svc-1', 'nginx', 'Reverse Proxy & HTTP/3', 'running', '4d 2h', '0.6%', '84 MB', '/etc/nginx/nginx.conf', 'worker_processes auto;\nworker_connections 2048;\ngzip on;\nclient_max_body_size 128m;'],
-		['svc-2', 'php8.3-fpm', 'PHP 8.3 FastCGI Process Manager', 'running', '4d 2h', '1.2%', '312 MB', '/etc/php/8.3/fpm/php.ini', 'memory_limit = 512M\nupload_max_filesize = 128M\npost_max_size = 128M\nmax_execution_time = 120'],
-		['svc-3', 'mariadb', 'MariaDB 10.11 Database Engine', 'running', '4d 2h', '2.1%', '808 MB', '/etc/mysql/mariadb.conf.d/50-server.cnf', '[mysqld]\ninnodb_buffer_pool_size = 1G\nmax_connections = 200\nslow_query_log = 1'],
-		['svc-4', 'exim4', 'SMTP Mail Transfer Agent', 'running', '4d 2h', '0.3%', '48 MB', '/etc/exim4/exim4.conf.template', 'smtp_accept_max = 100\nmessage_size_limit = 50M\ntls_advertise_hosts = *'],
-		['svc-5', 'dovecot', 'IMAP/POP3 Mail Delivery', 'running', '4d 2h', '0.2%', '36 MB', '/etc/dovecot/dovecot.conf', 'protocols = imap pop3 lmtp\nssl = required\nmail_max_userip_connections = 30'],
-		['svc-6', 'bind9', 'Authoritative DNS Server', 'running', '4d 2h', '0.1%', '42 MB', '/etc/bind/named.conf.options', 'options {\n  recursion no;\n  dnssec-validation auto;\n};'],
-		['svc-7', 'fail2ban', 'Intrusion Prevention Daemon', 'running', '4d 2h', '0.1%', '28 MB', '/etc/fail2ban/jail.local', '[DEFAULT]\nbantime = 10m\nfindtime = 10m\nmaxretry = 5'],
-		['svc-8', 'vsftpd', 'FTP File Transfer Daemon', 'running', '4d 2h', '0.1%', '14 MB', '/etc/vsftpd.conf', 'listen=YES\nanonymous_enable=NO\nlocal_enable=YES\nwrite_enable=YES'],
-		['svc-9', 'cron', 'Scheduled Task Daemon', 'running', '4d 2h', '0.0%', '8 MB', '/etc/crontab', 'SHELL=/bin/bash\nPATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin'],
-	];
-	const insSvc = db.prepare(
-		'INSERT OR IGNORE INTO services (id, name, label, status, uptime, cpu, memory, config_file, config_content) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-	);
-	for (const s of seedServices) insSvc.run(...s);
-
-	// System IPs
-	db.prepare(
-		'INSERT OR IGNORE INTO system_ips (id, ip, iface, netmask, nat, status, owner) VALUES (?, ?, ?, ?, ?, ?, ?)',
-	).run('ip-1', '198.51.100.24', 'eth0', '255.255.255.0', '', 'shared', 'admin');
-
-	// Packages
+	// Essential default hosting package
 	const insPkg = db.prepare(
 		'INSERT OR IGNORE INTO user_packages (id, name, web_domains, mail_accounts, databases, disk_quota, bandwidth, backups) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
 	);
 	insPkg.run('pkg-1', 'default', '10', '25', '10', '25 GB', '200 GB', 3);
-	insPkg.run('pkg-2', 'production', 'unlimited', 'unlimited', 'unlimited', '100 GB', '1 TB', 7);
 
-	// Updates
-	const insUpd = db.prepare(
-		'INSERT OR IGNORE INTO system_updates (id, pkg, description, current_ver, latest_ver, status) VALUES (?, ?, ?, ?, ?, ?)',
-	);
-	insUpd.run('upd-1', 'silicon-panel', 'Silicon Panel Core Control Plane', '1.10.10', '1.10.11', 'update-available');
-	insUpd.run('upd-2', 'nginx', 'NGINX HTTP/3 & Reverse Proxy', '1.26.2', '1.26.3', 'update-available');
-	insUpd.run('upd-3', 'php8.3-fpm', 'PHP 8.3 FastCGI Runtime', '8.3.14', '8.3.14', 'up-to-date');
-	insUpd.run('upd-4', 'mariadb-server', 'MariaDB 10.11 Database Server', '10.11.9', '10.11.9', 'up-to-date');
+	// Only populate sample/demo records when explicitly opted in via SILICON_DEMO_MODE=true
+	// (strictly disabled in NODE_ENV=production or SILICON_ENABLE_HOST_CLI=true).
+	if (isDemoModeEnabled()) {
+		db.prepare('UPDATE users SET email = ? WHERE id = ?').run('admin@siliconempire.io', 'usr-1');
+		db.prepare(
+			'INSERT OR IGNORE INTO users (id, username, email, role, pkg, status, password_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+		).run('usr-2', 'deploy', 'deploy@siliconempire.io', 'User', 'production', 'active', '', ts);
 
-	// Alerts
-	const insAlert = db.prepare(
-		'INSERT OR IGNORE INTO alerts (id, title, detail, severity, time_label, acknowledged) VALUES (?, ?, ?, ?, ?, ?)',
-	);
-	insAlert.run('al-1', 'Fail2Ban SSH Protection Active', 'Blocked 14 unauthorized SSH login probes via v-add-firewall-ban.', 'info', '1h ago', 0);
-	insAlert.run('al-2', 'System Updates Available', '2 packages (silicon-panel, nginx) have newer versions ready.', 'warn', '2h ago', 0);
+		const seedDomains = [
+			['dom-1', 'siliconpanel.com', '127.0.0.1', '8.3', 'default', 1, 'active', 0.9, 268, 16.4, JSON.stringify(['panel.siliconpanel.com', 'docs.siliconpanel.com'])],
+			['dom-2', 'siliconempire.io', '127.0.0.1', '8.3', 'hosting', 1, 'active', 0.6, 124, 9.8, JSON.stringify(['api.siliconempire.io'])],
+			['dom-3', 'demos.siliconpanel.com', '127.0.0.1', '8.2', 'default', 1, 'active', 0.3, 60, 3.8, JSON.stringify([])],
+		];
+		const insDom = db.prepare(
+			'INSERT OR IGNORE INTO domains (id, domain, ip, php_version, web_template, ssl, status, disk_gb, visitors_today, bandwidth_gb, subdomains_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+		);
+		for (const d of seedDomains) insDom.run(...d);
 
-	// Initial real backup archive on disk
-	const initialSnap = writeRealBackupArchive(
-		{ note: 'Initial baseline snapshot', seededAt: ts },
-		'Baseline Snapshot',
-	);
-	db.prepare(
-		'INSERT OR IGNORE INTO backups (id, filename, size_bytes, size_label, backup_type, created_at) VALUES (?, ?, ?, ?, ?, ?)',
-	).run('bkp-1', initialSnap.filename, initialSnap.sizeBytes, initialSnap.sizeLabel, 'Baseline Snapshot', ts.slice(0, 16).replace('T', ' '));
+		const seedDbs = [
+			['db-1', 'admin_silicon_core', 'admin_core', 'localhost', 142, 'MariaDB 10.11'],
+			['db-2', 'admin_empire_crm', 'admin_crm', 'localhost', 88, 'MariaDB 10.11'],
+		];
+		const insDb = db.prepare(
+			'INSERT OR IGNORE INTO databases (id, name, db_user, db_pass_hash, host, size_mb, engine, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+		);
+		for (const row of seedDbs) insDb.run(row[0], row[1], row[2], '', row[3], row[4], row[5], ts);
 
-	appendAuditLog(db, 'Silicon Panel SQLite database & real home directory initialized', 'shield');
-	appendAuthLog(db, 'admin', '127.0.0.1', 'Silicon Panel Init', 'success');
+		const insMD = db.prepare(
+			'INSERT OR IGNORE INTO mail_domains (id, domain, anti_virus, spam_filter, dkim, ssl, webmail, catch_all, rate_limit, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+		);
+		insMD.run('mdom-1', 'siliconpanel.com', 1, 1, 1, 1, 'Roundcube', '', 200, 'active');
+
+		const insMA = db.prepare(
+			'INSERT OR IGNORE INTO mail_accounts (id, email, domain, password_hash, quota_mb, unlimited_quota, used_mb, rate_limit, status, aliases_json, forward_to_json, do_not_store_forwarded, auto_reply_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+		);
+		insMA.run(
+			'mail-1',
+			'demos@siliconpanel.com',
+			'siliconpanel.com',
+			'',
+			2048,
+			0,
+			12,
+			200,
+			'active',
+			JSON.stringify([]),
+			JSON.stringify([]),
+			0,
+			JSON.stringify({ enabled: false, subject: '', message: '' }),
+		);
+
+		insPkg.run('pkg-2', 'production', 'unlimited', 'unlimited', 'unlimited', '100 GB', '1 TB', 7);
+
+		const insUpd = db.prepare(
+			'INSERT OR IGNORE INTO system_updates (id, pkg, description, current_ver, latest_ver, status) VALUES (?, ?, ?, ?, ?, ?)',
+		);
+		insUpd.run('upd-1', 'silicon-panel', 'Silicon Panel Core Control Plane', PANEL_VERSION, PANEL_VERSION, 'up-to-date');
+
+		appendAuditLog(db, 'Silicon Panel demo workspace initialized (SILICON_DEMO_MODE=true)', 'shield');
+	} else {
+		appendAuditLog(db, 'Silicon Panel database initialized (clean production state)', 'shield');
+	}
 
 	setKv(db, 'seeded_v1', 'true');
 }
@@ -1275,31 +1160,51 @@ export function getFullPanelState(actor: ActorContext = DEFAULT_ADMIN_ACTOR): Re
 			}))
 		: [];
 
-	const services = admin
+	const dbServices = admin
 		? (db.prepare('SELECT * FROM services ORDER BY name ASC').all() as Array<Record<string, unknown>>).map((r) => ({
-				id: r.id,
-				name: r.name,
-				label: r.label,
-				status: r.status,
-				uptime: r.uptime,
-				cpu: r.cpu,
-				memory: r.memory,
-				configFile: r.config_file,
-				config: r.config_content,
+				id: String(r.id),
+				name: String(r.name),
+				label: String(r.label),
+				status: String(r.status),
+				installed: String(r.status) !== 'not-installed',
+				uptime: String(r.uptime),
+				cpu: String(r.cpu),
+				memory: String(r.memory),
+				configFile: String(r.config_file),
+				config: String(r.config_content),
 			}))
 		: [];
 
-	const systemIps = admin
+	const services = admin
+		? dbServices.length > 0
+			? dbServices
+			: MANAGED_SERVICE_SPECS.map((spec) => ({
+					id: spec.id,
+					name: spec.name,
+					label: spec.label,
+					status: 'not-installed',
+					installed: false,
+					uptime: '—',
+					cpu: '—',
+					memory: '—',
+					configFile: spec.configFile,
+					config: '',
+				}))
+		: [];
+
+	const dbSystemIps = admin
 		? (db.prepare('SELECT * FROM system_ips ORDER BY id ASC').all() as Array<Record<string, unknown>>).map((r) => ({
-				id: r.id,
-				ip: r.ip,
-				iface: r.iface,
-				netmask: r.netmask,
-				nat: r.nat,
-				status: r.status,
-				owner: r.owner,
+				id: String(r.id),
+				ip: String(r.ip),
+				iface: String(r.iface),
+				netmask: String(r.netmask),
+				nat: String(r.nat),
+				status: String(r.status),
+				owner: String(r.owner),
 			}))
 		: [];
+
+	const systemIps = admin ? (dbSystemIps.length > 0 ? dbSystemIps : collectHostIpAddresses()) : [];
 
 	const userPackages = admin
 		? (db.prepare('SELECT * FROM user_packages ORDER BY name ASC').all() as Array<Record<string, unknown>>).map((r) => ({
@@ -1380,6 +1285,7 @@ export function getFullPanelState(actor: ActorContext = DEFAULT_ADMIN_ACTOR): Re
 
 	const totalVisitors = domains.reduce((sum, d) => sum + d.visitorsToday, 0);
 	const totalBandwidth = Number(domains.reduce((sum, d) => sum + d.bandwidthGb, 0).toFixed(1));
+	const effectiveHost = fullServerSettings.host || telemetry.hostname;
 
 	return {
 		currentUser: {
@@ -1388,15 +1294,15 @@ export function getFullPanelState(actor: ActorContext = DEFAULT_ADMIN_ACTOR): Re
 			twoFactorEnabled: twoFactor.enabled,
 			recoveryCodesRemaining: twoFactor.recoveryCodesRemaining,
 		},
-		host: fullServerSettings.host || telemetry.hostname,
+		host: effectiveHost,
 		os: telemetry.osLabel,
 		kernel: telemetry.kernel,
 		cpuModel: telemetry.cpuModel,
 		cpuCores: telemetry.cpuCores,
-		panelVersion: 'v1.10.10',
+		panelVersion: PANEL_VERSION_TAG,
 		loadAverage: telemetry.loadAverage,
 		uptime: telemetry.uptime,
-		panelUrl: `https://panel.siliconpanel.com:${fullServerSettings.panelPort}`,
+		panelUrl: `https://${effectiveHost}:${fullServerSettings.panelPort}`,
 		diskTotalGb: telemetry.diskTotalGb,
 		diskUsedGb: telemetry.diskUsedGb,
 		diskPercent: telemetry.diskPercent,
@@ -1407,12 +1313,19 @@ export function getFullPanelState(actor: ActorContext = DEFAULT_ADMIN_ACTOR): Re
 		cpuUsagePct: telemetry.cpuUsagePct,
 		memoryUsedGb: telemetry.memoryUsedGb,
 		memoryTotalGb: telemetry.memoryTotalGb,
+		memoryUsedMb: telemetry.memoryUsedMb,
+		memoryTotalMb: telemetry.memoryTotalMb,
+		memoryUsedPercent: telemetry.memoryUsedPercent,
 		liveNetworkInterfaces: admin ? telemetry.networkInterfaces : [],
 		hostCliAvailable: admin ? telemetry.hostCliAvailable : false,
-		hostCliMode: admin ? telemetry.hostCliMode : 'managed-sandbox',
+		hostCliMode: admin ? telemetry.hostCliMode : 'preview',
 		hostBinDir: admin ? telemetry.hostBinDir : null,
 		repoCliCount: admin ? telemetry.repoCliCount : 0,
 		telemetrySampledAt: telemetry.sampledAt,
+		firewallBackend: 'none' as 'ufw' | 'iptables' | 'nftables' | 'none',
+		firewallStatus: (firewallRules.length > 0 ? 'active' : 'inactive') as 'active' | 'inactive' | 'not-installed',
+		fail2banStatus: (firewallBans.length > 0 ? 'active' : 'not-installed') as 'active' | 'inactive' | 'not-installed',
+		fail2banJails: [] as string[],
 		currentDir: `/home/${actor.username}`,
 		serverSettings,
 		domains,
@@ -1440,18 +1353,65 @@ export function getFullPanelState(actor: ActorContext = DEFAULT_ADMIN_ACTOR): Re
 		empireFeed: [
 			{
 				id: 'feed-1',
-				title: admin ? 'SQLite & Filesystem Backend Active' : 'Isolated Tenant Workspace Active',
+				title: admin
+					? telemetry.hostCliMode === 'live'
+						? 'Live Linux Host Control Active'
+						: 'Preview Mode (Local SQLite)'
+					: 'Isolated Tenant Workspace Active',
 				subtitle: admin
-					? `${telemetry.repoCliCount} repo CLI scripts indexed · Real disk storage`
+					? telemetry.hostCliMode === 'live'
+						? `${telemetry.repoCliCount} CLI wrappers · ${telemetry.hostBinDir}`
+						: `Host CLI disabled · ${telemetry.repoCliCount} CLI wrappers available`
 					: `Home confined to /home/${actor.username} · Role: ${actor.role}`,
 			},
 			{
 				id: 'feed-2',
-				title: `Runtime ${process.version} · PHP ${fullServerSettings.phpCli}`,
-				subtitle: `${telemetry.cpuCores} CPU cores · ${telemetry.memoryTotalGb} GB RAM`,
+				title: `Runtime ${process.version} · ${PANEL_VERSION_TAG}`,
+				subtitle: `${telemetry.cpuCores} CPU cores · ${telemetry.memoryUsedMb} MB / ${telemetry.memoryTotalMb} MB RAM`,
 			},
 		],
 	};
+}
+
+/**
+ * Async full panel state hydration that queries real Linux host daemons
+ * (systemd services, APT upgradable packages, UFW/iptables firewall rules,
+ * and Fail2Ban jails/bans) whenever live host CLI mode is active.
+ */
+export async function getFullPanelStateAsync(actor: ActorContext = DEFAULT_ADMIN_ACTOR) {
+	const base = getFullPanelState(actor);
+	if (!isAdminActor(actor)) return base;
+
+	if (isHostCliEnabled()) {
+		const [hostServices, hostUpdates, hostFirewall, hostFail2Ban] = await Promise.all([
+			collectHostServices(),
+			collectHostUpdates(),
+			collectHostFirewallRules(),
+			collectHostFail2Ban(),
+		]);
+		return {
+			...base,
+			services: hostServices,
+			systemUpdates: hostUpdates,
+			firewallRules: hostFirewall.rules,
+			firewallBackend: hostFirewall.backend,
+			firewallStatus: hostFirewall.status,
+			firewallBans: hostFail2Ban.bans,
+			fail2banStatus: hostFail2Ban.status,
+			fail2banJails: hostFail2Ban.jails,
+		};
+	}
+
+	// In non-demo preview mode, still inspect real local services (never fake '4d 2h' / '808 MB')
+	if (!isDemoModeEnabled()) {
+		const hostServices = await collectHostServices();
+		return {
+			...base,
+			services: hostServices,
+		};
+	}
+
+	return base;
 }
 
 // ============================================================
@@ -1467,11 +1427,14 @@ export function dbAddDomain(
 	if (!clean) return { ok: false, error: 'Enter a valid domain name (e.g. app.siliconempire.com).' };
 	const exists = db.prepare('SELECT id FROM domains WHERE domain = ?').get(clean);
 	if (exists) return { ok: false, error: `Domain "${clean}" already exists.` };
-	const primaryIp = (db.prepare('SELECT ip FROM system_ips LIMIT 1').get() as { ip: string } | undefined)?.ip || '198.51.100.24';
+	const primaryIp =
+		(db.prepare('SELECT ip FROM system_ips LIMIT 1').get() as { ip: string } | undefined)?.ip ||
+		collectHostIpAddresses()[0]?.ip ||
+		'127.0.0.1';
 	const phpVersion = payload.phpVersion || '8.3';
 	const webTemplate = payload.webTemplate || 'default';
 	db.prepare(
-		'INSERT INTO domains (id, owner, domain, ip, php_version, web_template, ssl, status, disk_gb, visitors_today, bandwidth_gb, subdomains_json) VALUES (?, ?, ?, ?, ?, ?, 1, ?, 0.2, 0, 0.2, ?)',
+		'INSERT INTO domains (id, owner, domain, ip, php_version, web_template, ssl, status, disk_gb, visitors_today, bandwidth_gb, subdomains_json) VALUES (?, ?, ?, ?, ?, ?, 1, ?, 0, 0, 0, ?)',
 	).run(makeId('dom'), actor.username, clean, primaryIp, phpVersion, webTemplate, 'active', '[]');
 	appendAuditLog(db, `Web domain added: ${clean} by ${actor.username} (sp-add-web-domain)`, 'globe');
 	return { ok: true, domain: clean, owner: actor.username, ip: primaryIp, phpVersion, webTemplate };
@@ -1584,7 +1547,7 @@ export function dbInstallQuickApp(
 	const cleanApp = String(appName || '').trim();
 	if (!cleanApp) return { ok: false, error: 'Select an application to install.' };
 	db.prepare('UPDATE domains SET web_template = ? WHERE id = ?').run(cleanApp.toLowerCase().replace(/\s+/g, '-'), row.id);
-	appendAuditLog(db, `Quick app deployed: ${cleanApp} on ${row.domain} (sp-add-web-domain-quick-install)`, 'globe');
+	appendAuditLog(db, `Quick app deployed: ${cleanApp} on ${row.domain} (sp-quick-install-app)`, 'globe');
 	return { ok: true, domain: row.domain, appName: cleanApp, owner: row.owner || actor.username };
 }
 
@@ -2247,7 +2210,7 @@ export function dbDeleteWebmailMessage(accountEmail: string, msgId: string): voi
 export function dbFlushMailQueue(): { ok: true } {
 	const db = getDb();
 	db.prepare('DELETE FROM mail_queue').run();
-	appendAuditLog(db, 'System mail queue flushed (sp-delete-mail-queue-all)', 'file');
+	appendAuditLog(db, 'System mail queue flushed (sp-delete-sys-mail-queue)', 'file');
 	return { ok: true };
 }
 
@@ -2791,37 +2754,56 @@ export function dbDeleteAccessKey(id: string): { ok: true; accessKey?: string; s
 	return { ok: true, accessKey: row.access_key };
 }
 
-export function dbRestartService(id: string): { ok: true; serviceName?: string; skipped?: boolean } {
-	const db = getDb();
-	const row = db.prepare('SELECT name FROM services WHERE id = ?').get(id) as { name: string } | undefined;
-	if (!row) return { ok: true, skipped: true };
-	db.prepare('UPDATE services SET status = ?, uptime = ? WHERE id = ?').run('running', '0m (restarted)', id);
-	appendAuditLog(db, `Service restarted: ${row.name} (sp-restart-service)`, 'shield');
-	return { ok: true, serviceName: row.name };
+function resolveManagedService(db: DatabaseSync, id: string): { id: string; name: string; status: string; inDb: boolean } | null {
+	const row = db.prepare('SELECT id, name, status FROM services WHERE id = ? OR name = ?').get(id, id) as
+		| { id: string; name: string; status: string }
+		| undefined;
+	if (row) return { id: row.id, name: row.name, status: row.status, inDb: true };
+	const spec = MANAGED_SERVICE_SPECS.find((s) => s.id === id || s.name === id);
+	if (spec) return { id: spec.id, name: spec.name, status: 'running', inDb: false };
+	return null;
 }
 
-export function dbToggleService(id: string): { ok: true; serviceName?: string; newStatus?: string; skipped?: boolean } {
+export function dbRestartService(id: string): { ok: true; serviceName?: string; skipped?: boolean } {
 	const db = getDb();
-	const row = db.prepare('SELECT name, status FROM services WHERE id = ?').get(id) as { name: string; status: string } | undefined;
-	if (!row) return { ok: true, skipped: true };
-	const next = row.status === 'running' ? 'stopped' : 'running';
-	db.prepare('UPDATE services SET status = ?, uptime = ? WHERE id = ?').run(next, next === 'running' ? '0m' : 'Stopped', id);
-	appendAuditLog(db, `Service ${next === 'running' ? 'started' : 'stopped'}: ${row.name} (sp-${next === 'running' ? 'start' : 'stop'}-service)`, 'shield');
-	return { ok: true, serviceName: row.name, newStatus: next };
+	const svc = resolveManagedService(db, id);
+	if (!svc) return { ok: true, skipped: true };
+	if (svc.inDb) {
+		db.prepare('UPDATE services SET status = ?, uptime = ? WHERE id = ?').run('running', '0m (restarted)', svc.id);
+	}
+	appendAuditLog(db, `Service restarted: ${svc.name} (sp-restart-service)`, 'shield');
+	return { ok: true, serviceName: svc.name };
+}
+
+export function dbToggleService(id: string, desiredStatus?: string): { ok: true; serviceName?: string; newStatus?: string; skipped?: boolean } {
+	const db = getDb();
+	const svc = resolveManagedService(db, id);
+	if (!svc) return { ok: true, skipped: true };
+	const next =
+		desiredStatus === 'running' || desiredStatus === 'stopped'
+			? desiredStatus
+			: svc.status === 'running'
+				? 'stopped'
+				: 'running';
+	if (svc.inDb) {
+		db.prepare('UPDATE services SET status = ?, uptime = ? WHERE id = ?').run(next, next === 'running' ? '0m' : 'Stopped', svc.id);
+	}
+	appendAuditLog(db, `Service ${next === 'running' ? 'started' : 'stopped'}: ${svc.name} (sp-${next === 'running' ? 'start' : 'stop'}-service)`, 'shield');
+	return { ok: true, serviceName: svc.name, newStatus: next };
 }
 
 export function dbBulkServices(ids: string[], action: string): { ok: true; services: string[] } {
 	const db = getDb();
 	const services: string[] = [];
 	for (const id of ids) {
-		const row = db.prepare('SELECT name FROM services WHERE id = ?').get(id) as { name: string } | undefined;
-		if (!row) continue;
-		services.push(row.name);
-		if (action === 'restart') dbRestartService(id);
+		const svc = resolveManagedService(db, id);
+		if (!svc) continue;
+		services.push(svc.name);
+		if (action === 'restart') dbRestartService(svc.id);
 		else if (action === 'stop') {
-			db.prepare('UPDATE services SET status = ?, uptime = ? WHERE id = ?').run('stopped', 'Stopped', id);
+			if (svc.inDb) db.prepare('UPDATE services SET status = ?, uptime = ? WHERE id = ?').run('stopped', 'Stopped', svc.id);
 		} else if (action === 'start') {
-			db.prepare('UPDATE services SET status = ?, uptime = ? WHERE id = ?').run('running', '0m', id);
+			if (svc.inDb) db.prepare('UPDATE services SET status = ?, uptime = ? WHERE id = ?').run('running', '0m', svc.id);
 		}
 	}
 	if (services.length) appendAuditLog(db, `Bulk service action (${action}) applied to ${services.length} service(s)`, 'shield');
@@ -2830,11 +2812,13 @@ export function dbBulkServices(ids: string[], action: string): { ok: true; servi
 
 export function dbSaveServiceConfig(id: string, configContent: string): { ok: true; serviceName?: string; skipped?: boolean } {
 	const db = getDb();
-	const row = db.prepare('SELECT name FROM services WHERE id = ?').get(id) as { name: string } | undefined;
-	if (!row) return { ok: true, skipped: true };
-	db.prepare('UPDATE services SET config_content = ?, status = ?, uptime = ? WHERE id = ?').run(String(configContent || ''), 'running', '0m (reloaded)', id);
-	appendAuditLog(db, `Service config saved & reloaded: ${row.name} (sp-restart-service)`, 'file');
-	return { ok: true, serviceName: row.name };
+	const svc = resolveManagedService(db, id);
+	if (!svc) return { ok: true, skipped: true };
+	if (svc.inDb) {
+		db.prepare('UPDATE services SET config_content = ?, status = ?, uptime = ? WHERE id = ?').run(String(configContent || ''), 'running', '0m (reloaded)', svc.id);
+	}
+	appendAuditLog(db, `Service config saved & reloaded: ${svc.name} (sp-restart-service)`, 'file');
+	return { ok: true, serviceName: svc.name };
 }
 
 export function dbUpdateServerSettings(payload: Record<string, unknown>): {
@@ -2938,17 +2922,24 @@ export function dbDeletePackage(id: string): { ok: true; name?: string; skipped?
 	return { ok: true, name: row.name };
 }
 
-export function dbApplyUpdates(pkgId: string | null): { ok: true; pkgName?: string } {
+export function dbApplyUpdates(pkgId: string | null, explicitPkgName?: string | null): { ok: true; pkgName?: string } {
 	const db = getDb();
+	if (explicitPkgName) {
+		const cleanPkg = String(explicitPkgName).trim().toLowerCase();
+		if (cleanPkg) {
+			appendAuditLog(db, `Package updated: ${cleanPkg} (sp-update-sys)`, 'shield');
+			return { ok: true, pkgName: cleanPkg };
+		}
+	}
 	if (pkgId) {
 		const row = db.prepare('SELECT pkg, latest_ver FROM system_updates WHERE id = ?').get(pkgId) as { pkg: string; latest_ver: string } | undefined;
 		if (!row) return { ok: true };
 		db.prepare('UPDATE system_updates SET current_ver = latest_ver, status = ? WHERE id = ?').run('up-to-date', pkgId);
-		appendAuditLog(db, `Package updated: ${row.pkg} -> ${row.latest_ver}`, 'shield');
+		appendAuditLog(db, `Package updated: ${row.pkg} -> ${row.latest_ver} (sp-update-sys)`, 'shield');
 		return { ok: true, pkgName: row.pkg };
 	}
 	db.prepare('UPDATE system_updates SET current_ver = latest_ver, status = ? WHERE status = ?').run('up-to-date', 'update-available');
-	appendAuditLog(db, 'All system packages updated (sp-update-sys-hestia-all)', 'shield');
+	appendAuditLog(db, 'All system packages updated (sp-update-sys)', 'shield');
 	return { ok: true };
 }
 

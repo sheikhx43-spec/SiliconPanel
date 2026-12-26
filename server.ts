@@ -1,9 +1,14 @@
 // server.ts
 // SiliconPanel
-// Created by MD MAINUL HASAN on 17/12/2026.
+// Creator: MD MAINUL HASAN
 // Copyright (c) 2026 Silicon Empire Ltd. All rights reserved.
+// Website: https://siliconempire.co.uk/
+// Privacy Policy: https://siliconempire.co.uk/privacy%20policy/
+// Support: https://siliconempire.co.uk/support/
+// License: GPLv3
 
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import {
@@ -86,6 +91,7 @@ import {
 	getAuthStatus,
 	getDb,
 	getFullPanelState,
+	getFullPanelStateAsync,
 	runAtomicProvision,
 } from './server/db.ts';
 import {
@@ -126,10 +132,13 @@ import {
 	verifySessionToken,
 } from './server/security.ts';
 import {
+	getHostCliStatus,
 	type HostCliBatchResult,
 	type HostCliCommand,
 	inspectRepoCliCommand,
+	invalidateHostUpdatesCache,
 	listRepoCliCommands,
+	PANEL_VERSION_TAG,
 	readLiveTelemetry,
 } from './server/systemBridge.ts';
 
@@ -277,7 +286,12 @@ function sendMutationError(
 		cli?: HostCliBatchResult;
 	},
 ): void {
-	const status = result.forbidden ? 403 : result.rolledBack ? 502 : 400;
+	let status = 400;
+	if (result.forbidden) {
+		status = 403;
+	} else if (result.rolledBack) {
+		status = result.cli?.failedCommand?.exitCode === 127 ? 501 : 503;
+	}
 	res.status(status).json({
 		ok: false,
 		error: result.error,
@@ -454,11 +468,16 @@ async function startServer(): Promise<void> {
 		const session = token ? verifySessionToken(token, SESSION_SECRET) : null;
 		const authenticated = Boolean(session && session.scope === 'panel');
 		const twoFactor = authenticated && session ? dbGetTwoFactorStatus(session.sub) : null;
+		const cliStatus = getHostCliStatus();
 		res.json({
 			ok: true,
 			authenticated,
 			setupRequired: status.setupRequired,
 			envPasswordActive: status.envPasswordActive,
+			panelVersion: PANEL_VERSION_TAG,
+			hostname: os.hostname(),
+			hostCliMode: cliStatus.mode,
+			hostCliAvailable: cliStatus.reachable,
 			user:
 				authenticated && session
 					? {
@@ -590,7 +609,7 @@ async function startServer(): Promise<void> {
 		const panelToken = extractToken(req, PANEL_COOKIE);
 		const panelSession = panelToken ? verifySessionToken(panelToken, SESSION_SECRET) : null;
 		const canAdminSso = Boolean(panelSession && panelSession.scope === 'panel' && panelSession.role === 'Administrator');
-		const requestedDomain = String(req.query.domain || 'siliconpanel.com').trim().toLowerCase();
+		const requestedDomain = String(req.query.domain || '').trim().toLowerCase();
 
 		if (wmSession && wmSession.scope === 'webmail') {
 			const domain = wmSession.sub.split('@')[1] || requestedDomain;
@@ -652,9 +671,16 @@ async function startServer(): Promise<void> {
 			allowSso = Boolean(panelSession && panelSession.scope === 'panel' && panelSession.role === 'Administrator');
 		}
 
-		const domain = email.split('@')[1] || 'siliconpanel.com';
+		const domain = email.split('@')[1] || '';
 		const status = getWebmailStatus(domain);
 		const cfg = getWebmailConfig();
+		if (status.mode === 'disabled') {
+			res.status(503).json({
+				ok: false,
+				error: 'Mail / Roundcube services are not installed on this server.',
+			});
+			return;
+		}
 
 		if (status.liveImapSmtp && !allowSso) {
 			const imapRes = await imapAuthenticate(cfg, email, password);
@@ -747,7 +773,7 @@ async function startServer(): Promise<void> {
 
 	app.get('/api/webmail/messages', requireWebmailAuth, async (req, res) => {
 		const email = req.webmailSession!.sub;
-		const status = getWebmailStatus(email.split('@')[1] || 'siliconpanel.com');
+		const status = getWebmailStatus(email.split('@')[1] || '');
 		const liveCreds = status.liveImapSmtp ? getMailboxCredentials(req.webmailSession!.credId, email) : null;
 		if (status.liveImapSmtp && liveCreds) {
 			try {
@@ -755,7 +781,7 @@ async function startServer(): Promise<void> {
 				res.json({ ok: true, webmail: status, messages });
 				return;
 			} catch (err) {
-				res.status(502).json({ ok: false, error: err instanceof Error ? err.message : 'IMAP sync failed.' });
+				res.status(503).json({ ok: false, error: err instanceof Error ? err.message : 'IMAP sync failed.' });
 				return;
 			}
 		}
@@ -769,12 +795,16 @@ async function startServer(): Promise<void> {
 			subject: String(req.body?.subject || ''),
 			body: String(req.body?.body || ''),
 		};
-		const status = getWebmailStatus(email.split('@')[1] || 'siliconpanel.com');
+		const status = getWebmailStatus(email.split('@')[1] || '');
+		if (status.mode === 'disabled') {
+			res.status(503).json({ ok: false, error: 'Mail services are not installed on this server.' });
+			return;
+		}
 		const liveCreds = status.liveImapSmtp ? getMailboxCredentials(req.webmailSession!.credId, email) : null;
 		if (status.liveImapSmtp && liveCreds) {
 			const smtpRes = await smtpSendMessage(getWebmailConfig(), liveCreds.email, liveCreds.password, payload);
 			if (!smtpRes.ok) {
-				res.status(502).json(smtpRes);
+				res.status(503).json(smtpRes);
 				return;
 			}
 			const messages = await imapListMessages(getWebmailConfig(), liveCreds.email, liveCreds.password).catch(() => []);
@@ -805,7 +835,7 @@ async function startServer(): Promise<void> {
 			unread: typeof req.body?.unread === 'boolean' ? req.body.unread : undefined,
 			folder: typeof req.body?.folder === 'string' ? req.body.folder : undefined,
 		};
-		const status = getWebmailStatus(email.split('@')[1] || 'siliconpanel.com');
+		const status = getWebmailStatus(email.split('@')[1] || '');
 		const liveCreds = status.liveImapSmtp ? getMailboxCredentials(req.webmailSession!.credId, email) : null;
 		if (status.liveImapSmtp && liveCreds) {
 			await imapUpdateMessageFlags(getWebmailConfig(), liveCreds.email, liveCreds.password, req.params.id, patch);
@@ -819,7 +849,7 @@ async function startServer(): Promise<void> {
 
 	app.delete('/api/webmail/messages/:id', requireWebmailAuth, async (req, res) => {
 		const email = req.webmailSession!.sub;
-		const status = getWebmailStatus(email.split('@')[1] || 'siliconpanel.com');
+		const status = getWebmailStatus(email.split('@')[1] || '');
 		const liveCreds = status.liveImapSmtp ? getMailboxCredentials(req.webmailSession!.credId, email) : null;
 		if (status.liveImapSmtp && liveCreds) {
 			await imapDeleteMessage(getWebmailConfig(), liveCreds.email, liveCreds.password, req.params.id);
@@ -838,8 +868,8 @@ async function startServer(): Promise<void> {
 	const panel = express.Router();
 	panel.use(requirePanelAuth);
 
-	panel.get('/state', requireApiScope('billing'), (req, res) => {
-		res.json({ ok: true, state: getFullPanelState(getActor(req)) });
+	panel.get('/state', requireApiScope('billing'), async (req, res) => {
+		res.json({ ok: true, state: await getFullPanelStateAsync(getActor(req)) });
 	});
 
 	panel.get('/telemetry', requireAdmin, (_req, res) => {
@@ -1005,13 +1035,13 @@ async function startServer(): Promise<void> {
 		const actor = getActor(req);
 		const result = await runAtomicProvision(
 			() => dbInstallQuickApp(String(req.body?.domain || ''), String(req.body?.appName || ''), actor),
-			(r) => [{ command: 'sp-add-web-domain-quick-install', args: [r.owner, r.domain, r.appName] }],
+			(r) => [{ command: 'sp-quick-install-app', args: ['install', r.owner, r.domain, r.appName] }],
 		);
 		if (!result.ok) {
 			sendMutationError(res, result);
 			return;
 		}
-		res.json({ ok: true, ...cliMeta(result.cli), state: getFullPanelState(actor) });
+		res.json({ ok: true, ...cliMeta(result.cli), state: await getFullPanelStateAsync(actor) });
 	});
 
 	// --- Databases (Tenant-Scoped + billing API scope + Atomic Host CLI) ---
@@ -1295,13 +1325,13 @@ async function startServer(): Promise<void> {
 	panel.delete('/mail-queue', requireAdmin, async (req, res) => {
 		const result = await runAtomicProvision(
 			() => dbFlushMailQueue(),
-			() => [{ command: 'sp-delete-mail-queue-all', args: [] }],
+			() => [{ command: 'sp-delete-sys-mail-queue', args: ['all'] }],
 		);
 		if (!result.ok) {
 			sendMutationError(res, result);
 			return;
 		}
-		res.json({ ok: true, ...cliMeta(result.cli), state: getFullPanelState(getActor(req)) });
+		res.json({ ok: true, ...cliMeta(result.cli), state: await getFullPanelStateAsync(getActor(req)) });
 	});
 
 	// --- Real File Manager (On-Disk strictly confined to data/home/<username>) ---
@@ -1699,7 +1729,7 @@ async function startServer(): Promise<void> {
 			sendMutationError(res, result);
 			return;
 		}
-		res.json({ ok: true, ...cliMeta(result.cli), state: getFullPanelState(getActor(req)) });
+		res.json({ ok: true, ...cliMeta(result.cli), state: await getFullPanelStateAsync(getActor(req)) });
 	});
 
 	panel.delete('/firewall/rules/:id', requireAdmin, async (req, res) => {
@@ -1711,7 +1741,7 @@ async function startServer(): Promise<void> {
 			sendMutationError(res, result);
 			return;
 		}
-		res.json({ ok: true, ...cliMeta(result.cli), state: getFullPanelState(getActor(req)) });
+		res.json({ ok: true, ...cliMeta(result.cli), state: await getFullPanelStateAsync(getActor(req)) });
 	});
 
 	panel.post('/firewall/bans', requireAdmin, async (req, res) => {
@@ -1723,7 +1753,7 @@ async function startServer(): Promise<void> {
 			sendMutationError(res, result);
 			return;
 		}
-		res.json({ ok: true, ...cliMeta(result.cli), state: getFullPanelState(getActor(req)) });
+		res.json({ ok: true, ...cliMeta(result.cli), state: await getFullPanelStateAsync(getActor(req)) });
 	});
 
 	panel.delete('/firewall/bans/:id', requireAdmin, async (req, res) => {
@@ -1735,7 +1765,7 @@ async function startServer(): Promise<void> {
 			sendMutationError(res, result);
 			return;
 		}
-		res.json({ ok: true, ...cliMeta(result.cli), state: getFullPanelState(getActor(req)) });
+		res.json({ ok: true, ...cliMeta(result.cli), state: await getFullPanelStateAsync(getActor(req)) });
 	});
 
 	panel.post('/ssh-keys', requireApiScope('admin'), async (req, res) => {
@@ -1804,12 +1834,13 @@ async function startServer(): Promise<void> {
 			sendMutationError(res, result);
 			return;
 		}
-		res.json({ ok: true, ...cliMeta(result.cli), state: getFullPanelState(getActor(req)) });
+		res.json({ ok: true, ...cliMeta(result.cli), state: await getFullPanelStateAsync(getActor(req)) });
 	});
 
 	panel.post('/services/:id/toggle', requireAdmin, async (req, res) => {
+		const desired = req.body?.desiredStatus ? String(req.body.desiredStatus) : undefined;
 		const result = await runAtomicProvision(
-			() => dbToggleService(req.params.id),
+			() => dbToggleService(req.params.id, desired),
 			(r) =>
 				!r.skipped && r.serviceName
 					? [{ command: r.newStatus === 'running' ? 'sp-start-service' : 'sp-stop-service', args: [r.serviceName] }]
@@ -1819,7 +1850,7 @@ async function startServer(): Promise<void> {
 			sendMutationError(res, result);
 			return;
 		}
-		res.json({ ok: true, ...cliMeta(result.cli), state: getFullPanelState(getActor(req)) });
+		res.json({ ok: true, ...cliMeta(result.cli), state: await getFullPanelStateAsync(getActor(req)) });
 	});
 
 	panel.post('/services/bulk', requireAdmin, async (req, res) => {
@@ -1841,7 +1872,7 @@ async function startServer(): Promise<void> {
 			sendMutationError(res, result);
 			return;
 		}
-		res.json({ ok: true, ...cliMeta(result.cli), state: getFullPanelState(getActor(req)) });
+		res.json({ ok: true, ...cliMeta(result.cli), state: await getFullPanelStateAsync(getActor(req)) });
 	});
 
 	panel.put('/services/:id/config', requireAdmin, async (req, res) => {
@@ -1955,15 +1986,23 @@ async function startServer(): Promise<void> {
 
 	panel.post('/updates/apply', requireAdmin, async (req, res) => {
 		const pkgId = req.body?.pkgId ? String(req.body.pkgId) : null;
+		const pkgName = req.body?.pkg ? String(req.body.pkg).trim() : null;
 		const result = await runAtomicProvision(
-			() => dbApplyUpdates(pkgId),
-			() => [{ command: 'sp-update-sys-hestia-all', args: [], timeoutMs: 120_000 }],
+			() => dbApplyUpdates(pkgId, pkgName),
+			(r) => [
+				{
+					command: 'sp-update-sys',
+					args: r.pkgName ? [r.pkgName] : [],
+					timeoutMs: 120_000,
+				},
+			],
 		);
 		if (!result.ok) {
 			sendMutationError(res, result);
 			return;
 		}
-		res.json({ ok: true, ...cliMeta(result.cli), state: getFullPanelState(getActor(req)) });
+		invalidateHostUpdatesCache();
+		res.json({ ok: true, ...cliMeta(result.cli), state: await getFullPanelStateAsync(getActor(req)) });
 	});
 
 	panel.post('/alerts/:id/ack', requireAdmin, (req, res) => {

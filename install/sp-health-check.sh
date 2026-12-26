@@ -167,7 +167,7 @@ check_security_and_privileges() {
 
 check_cli_bridge_and_oom() {
 	local missing=0
-	for cmd in sp-add-web-domain sp-add-database sp-add-dns-record sp-add-mail-account sp-add-firewall-rule sp-restart-service; do
+	for cmd in sp-add-web-domain sp-add-database sp-add-dns-record sp-add-mail-account sp-add-firewall-rule sp-restart-service sp-update-sys; do
 		if [[ ! -x "${SP_ROOT}/bin/${cmd}" ]]; then
 			missing=$(( missing + 1 ))
 		fi
@@ -239,7 +239,7 @@ main() {
 			"$( (( FAIL_COUNT == 0 )) && echo true || echo false )" \
 			"$PASS_COUNT" "$WARN_COUNT" "$FAIL_COUNT" "$joined"
 	else
-		printf '-------------------------------------------------------\n'
+		printf '%s\n' '-------------------------------------------------------'
 		printf 'Summary: %d passed, %d warnings, %d failed\n' "$PASS_COUNT" "$WARN_COUNT" "$FAIL_COUNT"
 	fi
 

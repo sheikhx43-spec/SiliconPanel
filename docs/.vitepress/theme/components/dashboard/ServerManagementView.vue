@@ -1,3 +1,13 @@
+<!--
+  docs/.vitepress/theme/components/dashboard/ServerManagementView.vue
+  SiliconPanel
+  Created by MD MAINUL HASAN on 17/12/2026.
+  Copyright (c) 2026 Silicon Empire Ltd. All rights reserved.
+  Website: https://siliconempire.co.uk/
+  Privacy Policy: https://siliconempire.co.uk/privacy%20policy/
+  Support: https://siliconempire.co.uk/support/
+  License: GPLv3
+-->
 <template>
 	<section class="sp-subview-stack" aria-label="Server Management">
 		<!-- Server Action Toolbar -->
@@ -141,7 +151,7 @@
 			<div>
 				<div style="font-weight: 700; font-size: 13.5px;">Confirm Server Reboot ({{ state.host }})</div>
 				<div class="sp-view-sub" style="margin-top: 2px;">
-					Executes <code class="sp-mono">v-restart-system</code> and restarts all core services cleanly.
+					Executes <code class="sp-mono">sp-restart-system</code> and restarts all core services cleanly.
 				</div>
 			</div>
 			<div style="display: flex; gap: 8px;">
@@ -227,6 +237,7 @@
 								</th>
 								<th>Service</th>
 								<th>Description</th>
+								<th>Status</th>
 								<th>Uptime</th>
 								<th>CPU</th>
 								<th>Memory</th>
@@ -240,6 +251,8 @@
 										type="checkbox"
 										:value="svc.id"
 										v-model="selectedServices"
+										:disabled="svc.status === 'not-installed'"
+										:title="svc.status === 'not-installed' ? 'Not installed on this server' : undefined"
 										:aria-label="`Select service ${svc.name}`"
 									/>
 								</td>
@@ -247,13 +260,18 @@
 									<span class="sp-service-name-cell">
 										<span
 											class="sp-svc-dot"
-											:class="svc.status === 'running' ? 'is-up' : 'is-down'"
-											:title="svc.status === 'running' ? 'Running' : 'Stopped'"
+											:class="serviceDotClass(svc.status)"
+											:title="serviceStatusLabel(svc.status)"
 										></span>
 										<span>{{ svc.name }}</span>
 									</span>
 								</td>
 								<td style="color: var(--sp-text-secondary);">{{ svc.label }}</td>
+								<td>
+									<span class="sp-status-text" :class="serviceBadgeClass(svc.status)">
+										{{ serviceStatusLabel(svc.status) }}
+									</span>
+								</td>
 								<td class="sp-mono">{{ svc.uptime }}</td>
 								<td class="sp-mono">{{ svc.cpu }}</td>
 								<td class="sp-mono">{{ svc.memory }}</td>
@@ -262,6 +280,8 @@
 										<button
 											type="button"
 											class="sp-btn sp-btn-ghost sp-btn-sm"
+											:disabled="svc.status === 'not-installed'"
+											:title="svc.status === 'not-installed' ? 'Not installed on this server' : `Configure ${svc.name}`"
 											@click="openServiceConfig(svc)"
 											:aria-label="`Configure ${svc.name}`"
 										>
@@ -270,6 +290,8 @@
 										<button
 											type="button"
 											class="sp-btn sp-btn-ghost sp-btn-sm"
+											:disabled="svc.status === 'not-installed'"
+											:title="svc.status === 'not-installed' ? 'Not installed on this server' : `Restart ${svc.name}`"
 											@click="$emit('restart-service', svc.id)"
 											:aria-label="`Restart ${svc.name}`"
 										>
@@ -278,6 +300,8 @@
 										<button
 											type="button"
 											class="sp-btn sp-btn-ghost sp-btn-sm"
+											:disabled="svc.status === 'not-installed'"
+											:title="svc.status === 'not-installed' ? 'Not installed on this server' : `${svc.status === 'running' ? 'Stop' : 'Start'} ${svc.name}`"
 											@click="$emit('toggle-service', svc.id)"
 											:aria-label="`${svc.status === 'running' ? 'Stop' : 'Start'} ${svc.name}`"
 										>
@@ -285,6 +309,9 @@
 										</button>
 									</div>
 								</td>
+							</tr>
+							<tr v-if="!(state.services && state.services.length)">
+								<td colspan="8" style="text-align: center; padding: 24px;">No managed services detected.</td>
 							</tr>
 						</tbody>
 					</table>
@@ -397,7 +424,7 @@
 					</div>
 					<div class="sp-field">
 						<label for="srv-dns-host">Remote DNS Cluster Host</label>
-						<input id="srv-dns-host" v-model="serverForm.dnsClusterHost" class="sp-input sp-mono" type="text" placeholder="ns2.siliconempire.io" />
+						<input id="srv-dns-host" v-model="serverForm.dnsClusterHost" class="sp-input sp-mono" type="text" placeholder="ns2.example.com" />
 					</div>
 				</div>
 				<div class="sp-settings-toggles" style="margin-top: 10px;">
@@ -421,7 +448,7 @@
 					</div>
 					<div class="sp-field">
 						<label for="srv-smtp-relay">Global SMTP Relay Host</label>
-						<input id="srv-smtp-relay" v-model="serverForm.smtpRelayHost" class="sp-input sp-mono" type="text" placeholder="smtp.siliconempire.io:587" />
+						<input id="srv-smtp-relay" v-model="serverForm.smtpRelayHost" class="sp-input sp-mono" type="text" placeholder="smtp.example.com:587" />
 					</div>
 					<div class="sp-field">
 						<label for="srv-db-alias">phpMyAdmin URL Alias</label>
@@ -448,7 +475,7 @@
 					</div>
 					<div class="sp-field">
 						<label for="srv-remote-bkp-host">Remote Backup Endpoint</label>
-						<input id="srv-remote-bkp-host" v-model="serverForm.remoteBackupHost" class="sp-input sp-mono" type="text" placeholder="backup-01.siliconempire.io" />
+						<input id="srv-remote-bkp-host" v-model="serverForm.remoteBackupHost" class="sp-input sp-mono" type="text" placeholder="backup.example.com" />
 					</div>
 				</div>
 				<div class="sp-settings-toggles" style="margin-top: 12px;">
@@ -480,7 +507,7 @@
 					</div>
 					<div class="sp-field">
 						<label for="srv-api-ips">Allowed REST API IPs</label>
-						<input id="srv-api-ips" v-model="serverForm.apiAllowedIps" class="sp-input sp-mono" type="text" placeholder="127.0.0.1, 198.51.100.24" />
+						<input id="srv-api-ips" v-model="serverForm.apiAllowedIps" class="sp-input sp-mono" type="text" placeholder="127.0.0.1" />
 					</div>
 				</div>
 				<div class="sp-settings-toggles" style="margin-top: 12px;">
@@ -569,7 +596,7 @@
 					</table>
 				</div>
 				<form class="sp-inline-form" @submit.prevent="submitNewIp">
-					<input v-model="ipForm.ip" class="sp-input sp-mono" type="text" placeholder="198.51.100.42" aria-label="New IP address" required />
+					<input v-model="ipForm.ip" class="sp-input sp-mono" type="text" placeholder="10.0.0.10" aria-label="New IP address" required />
 					<input v-model="ipForm.iface" class="sp-input sp-mono" type="text" placeholder="eth0" aria-label="Network interface" />
 					<select v-model="ipForm.status" class="sp-input" aria-label="IP allocation type">
 						<option value="shared">Shared</option>
@@ -899,12 +926,17 @@
 									v-if="upd.status === 'update-available'"
 									type="button"
 									class="sp-btn sp-btn-ghost sp-btn-sm"
-									@click="$emit('apply-updates', upd.id)"
+									@click="$emit('apply-updates', { pkgId: upd.id, pkg: upd.pkg })"
 									:aria-label="`Update ${upd.pkg}`"
 								>
 									Update
 								</button>
 								<span v-else class="sp-mono" style="font-size: 11.5px; color: var(--sp-text-muted);">Current</span>
+							</td>
+						</tr>
+						<tr v-if="!(state.systemUpdates && state.systemUpdates.length)">
+							<td colspan="6" style="text-align: center; padding: 24px; color: var(--sp-text-secondary);">
+								All system packages are up to date.
 							</td>
 						</tr>
 					</tbody>
@@ -1097,15 +1129,39 @@ const pendingUpdatesCount = computed(
 
 const mailQueueCount = computed(() => (props.state.mailQueue || []).length);
 
+const installedServices = computed(() =>
+	(props.state.services || []).filter((s) => s.status !== 'not-installed'),
+);
+
 const allServicesSelected = computed(
 	() =>
-		props.state.services.length > 0 &&
-		selectedServices.value.length === props.state.services.length,
+		installedServices.value.length > 0 &&
+		selectedServices.value.length === installedServices.value.length,
 );
+
+function serviceDotClass(status) {
+	if (status === 'running') return 'is-up';
+	if (status === 'not-installed') return 'is-muted';
+	return 'is-down';
+}
+
+function serviceBadgeClass(status) {
+	if (status === 'running') return 'sp-status-ok';
+	if (status === 'failed') return 'sp-status-err';
+	if (status === 'not-installed') return 'sp-status-muted';
+	return 'sp-status-warn';
+}
+
+function serviceStatusLabel(status) {
+	if (status === 'running') return 'Running';
+	if (status === 'failed') return 'Failed';
+	if (status === 'not-installed') return 'Not installed';
+	return 'Stopped';
+}
 
 function toggleAllServices(event) {
 	if (event.target.checked) {
-		selectedServices.value = props.state.services.map((s) => s.id);
+		selectedServices.value = installedServices.value.map((s) => s.id);
 	} else {
 		selectedServices.value = [];
 	}
@@ -1221,9 +1277,9 @@ const diagnosticOutput = computed(() => {
 		].join('\n');
 	}
 	if (diagnosticTab.value === 'net') {
-		const liveNics = (s.liveNetworkInterfaces || []).map((n) => `${n.iface} (${n.address}/${n.netmask})`).join(', ');
+		const liveNics = (s.liveNetworkInterfaces || []).map((n) => `${n.iface} (${n.ip || n.address}/${n.netmask})`).join(', ');
 		return [
-			`CONFIGURED PANEL IPS: ${s.systemIps.map((i) => `${i.iface} (${i.ip}/${i.netmask})`).join(', ')}`,
+			`CONFIGURED PANEL IPS: ${s.systemIps.map((i) => `${i.iface} (${i.ip}/${i.netmask})`).join(', ') || 'none'}`,
 			`LIVE HOST INTERFACES: ${liveNics || 'loopback only'}`,
 			`ACTIVE FIREWALL RULES: ${s.firewallRules.filter((r) => r.enabled).length}   BANNED IPS: ${s.firewallBans.length}`,
 		].join('\n');
@@ -1393,6 +1449,10 @@ const diagnosticOutput = computed(() => {
 
 .sp-svc-dot.is-down {
 	background-color: #ef4444;
+}
+
+.sp-svc-dot.is-muted {
+	background-color: #64748b;
 }
 
 .sp-inline-form {

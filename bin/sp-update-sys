@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# bin/sp-update-sys
+# SiliconPanel
+# Creator: MD MAINUL HASAN
+# Copyright (c) 2026 Silicon Empire Ltd. All rights reserved.
+# Website: https://siliconempire.co.uk/
+# Privacy Policy: https://siliconempire.co.uk/privacy%20policy/
+# Support: https://siliconempire.co.uk/support/
+# License: GPLv3
+#
+# info: refresh APT index and apply real OS / package upgrades on the host
+# options: [PACKAGE_NAME]
+#
+# example: sp-update-sys
+# example: sp-update-sys nginx
+
+set -euo pipefail
+
+export DEBIAN_FRONTEND=noninteractive
+export NEEDRESTART_MODE=a
+
+pkg="${1:-}"
+
+if ! command -v apt-get >/dev/null 2>&1; then
+	echo "Error: apt-get is not available on this host." >&2
+	exit 127
+fi
+
+if [[ -n "${pkg}" && "${pkg}" != "all" ]]; then
+	# Strictly validate Debian package name (no flags, no shell metacharacters)
+	if [[ ! "${pkg}" =~ ^[a-z0-9][a-z0-9.+:-]{0,127}$ ]]; then
+		echo "Error: Invalid package name '${pkg}'." >&2
+		exit 2
+	fi
+	apt-get update -qq
+	apt-get install -y --only-upgrade -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold" -- "${pkg}"
+else
+	apt-get update -qq
+	apt-get upgrade -y -o Dpkg::Options::="--force-confdef" -o Dpkg::Options::="--force-confold"
+fi

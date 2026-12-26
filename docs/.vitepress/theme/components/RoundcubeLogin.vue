@@ -3,6 +3,10 @@
   SiliconPanel
   Created by MD MAINUL HASAN on 17/12/2026.
   Copyright (c) 2026 Silicon Empire Ltd. All rights reserved.
+  Website: https://siliconempire.co.uk/
+  Privacy Policy: https://siliconempire.co.uk/privacy%20policy/
+  Support: https://siliconempire.co.uk/support/
+  License: GPLv3
 -->
 <template>
 	<div
@@ -18,7 +22,7 @@
 				</a>
 				<div class="sp-address-pill" title="Roundcube Webmail Endpoint">
 					<i class="fa-solid fa-lock" aria-hidden="true"></i>
-					<span>https://webmail.{{ activeDomain }}/?_task={{ signedInAccount ? 'mail' : 'login' }}</span>
+					<span>{{ activeDomain ? `https://webmail.${activeDomain}/?_task=${signedInAccount ? 'mail' : 'login'}` : '/webmail' }}</span>
 				</div>
 			</div>
 
@@ -49,7 +53,14 @@
 						</svg>
 					</div>
 					<h1 id="rc-login-heading" class="sp-login-title">Roundcube Webmail</h1>
-					<p class="sp-login-subtitle sp-mono">mail.{{ activeDomain }} · IMAP TLS 993</p>
+					<p class="sp-login-subtitle sp-mono">
+						{{ webmailDisabled ? 'Webmail service is not installed on this server' : activeDomain ? `mail.${activeDomain} · IMAP TLS 993` : 'IMAP TLS 993' }}
+					</p>
+				</div>
+
+				<div v-if="webmailDisabled" class="sp-error-banner sp-login-alert" role="status" data-testid="webmail-disabled-banner">
+					<i class="fa-solid fa-circle-info" aria-hidden="true"></i>
+					<span>Roundcube Webmail is disabled or not installed on this host.</span>
 				</div>
 
 				<div v-if="errorMessage" class="sp-error-banner sp-login-alert" role="alert">
@@ -67,8 +78,9 @@
 								v-model="email"
 								type="email"
 								class="sp-input sp-input-with-icon sp-mono"
-								placeholder="demos@siliconpanel.com"
+								placeholder="user@example.com"
 								autocomplete="username"
+								:disabled="webmailDisabled"
 								required
 							/>
 						</div>
@@ -111,16 +123,16 @@
 						</div>
 					</div>
 
-					<button type="submit" class="sp-btn rc-login-btn sp-login-submit" :disabled="submitting">
+					<button type="submit" class="sp-btn rc-login-btn sp-login-submit" :disabled="submitting || webmailDisabled">
 						<i class="fa-solid fa-right-to-bracket" aria-hidden="true"></i>
 						<span>{{ submitting ? 'Signing in...' : 'Login' }}</span>
 					</button>
 
 					<button
-						v-if="canAdminSso && email.includes('@')"
+						v-if="canAdminSso && !webmailDisabled && email.includes('@')"
 						type="button"
 						class="sp-btn sp-btn-ghost sp-login-submit"
-						:disabled="submitting"
+						:disabled="submitting || webmailDisabled"
 						@click="handleRoundcubeLogin(true)"
 					>
 						<i class="fa-solid fa-shield-halved" aria-hidden="true"></i>
@@ -135,11 +147,11 @@
 					</div>
 					<div class="rc-conn-row">
 						<span>Incoming (IMAP)</span>
-						<span class="sp-mono">{{ webmailMeta.imapHost || `mail.${activeDomain}` }}:{{ webmailMeta.imapPort || 993 }}</span>
+						<span class="sp-mono">{{ webmailMeta.imapHost || (activeDomain ? `mail.${activeDomain}` : 'Not configured') }}:{{ webmailMeta.imapPort || 993 }}</span>
 					</div>
 					<div class="rc-conn-row">
 						<span>Outgoing (SMTP)</span>
-						<span class="sp-mono">{{ webmailMeta.smtpHost || `mail.${activeDomain}` }}:{{ webmailMeta.smtpPort || 465 }}</span>
+						<span class="sp-mono">{{ webmailMeta.smtpHost || (activeDomain ? `mail.${activeDomain}` : 'Not configured') }}:{{ webmailMeta.smtpPort || 465 }}</span>
 					</div>
 				</div>
 
@@ -269,7 +281,7 @@
 						<div v-if="composeError" class="sp-error-banner">{{ composeError }}</div>
 						<div class="sp-field">
 							<label for="rc-compose-to">To</label>
-							<input id="rc-compose-to" v-model="composeForm.to" class="sp-input sp-mono" type="email" placeholder="demos@siliconpanel.com" required />
+							<input id="rc-compose-to" v-model="composeForm.to" class="sp-input sp-mono" type="email" placeholder="recipient@example.com" required />
 						</div>
 						<div class="sp-field">
 							<label for="rc-compose-sub">Subject</label>
@@ -346,7 +358,7 @@ import { resolveTheme, THEME_STORAGE_KEY } from '../lib/panelState.js';
 
 const theme = ref('dark');
 const email = ref('');
-const domainParam = ref('siliconpanel.com');
+const domainParam = ref('');
 const password = ref('');
 const language = ref('en_US');
 const showPassword = ref(false);
@@ -365,10 +377,13 @@ const webmailMeta = ref({
 	smtpPort: 465,
 });
 
+const webmailDisabled = computed(() => webmailMeta.value.mode === 'disabled');
+
 const transportModeLabel = computed(() => {
+	if (webmailMeta.value.mode === 'disabled') return 'Not Installed / Disabled';
 	if (webmailMeta.value.mode === 'roundcube-live') return 'Live Roundcube + IMAP/SMTP';
 	if (webmailMeta.value.mode === 'imap-smtp-live') return 'Live IMAP/SMTP (Dovecot/Exim4)';
-	return 'Managed Sandbox (Preview)';
+	return 'Preview Mode (Local SQLite)';
 });
 
 const activeFolder = ref('inbox');
@@ -401,7 +416,7 @@ const activeDomain = computed(() => {
 		const dom = trimmed.split('@')[1];
 		if (dom) return dom;
 	}
-	return domainParam.value || 'siliconpanel.com';
+	return domainParam.value || '';
 });
 
 const activeFolderLabel = computed(
@@ -477,8 +492,12 @@ function toggleTheme() {
 
 async function handleRoundcubeLogin(sso = false) {
 	errorMessage.value = '';
+	if (webmailDisabled.value) {
+		errorMessage.value = 'Roundcube Webmail is not installed on this server.';
+		return;
+	}
 	if (!email.value.trim().includes('@')) {
-		errorMessage.value = 'Enter a valid email address (e.g. demos@siliconpanel.com).';
+		errorMessage.value = 'Enter a valid email address (e.g. user@example.com).';
 		return;
 	}
 	if (!sso && !password.value) {

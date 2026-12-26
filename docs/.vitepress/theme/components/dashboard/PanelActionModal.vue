@@ -1,3 +1,13 @@
+<!--
+  docs/.vitepress/theme/components/dashboard/PanelActionModal.vue
+  SiliconPanel
+  Created by MD MAINUL HASAN on 17/12/2026.
+  Copyright (c) 2026 Silicon Empire Ltd. All rights reserved.
+  Website: https://siliconempire.co.uk/
+  Privacy Policy: https://siliconempire.co.uk/privacy%20policy/
+  Support: https://siliconempire.co.uk/support/
+  License: GPLv3
+-->
 <template>
 	<div
 		v-if="modalType"
@@ -23,7 +33,7 @@
 			<form v-if="modalType === 'new-domain'" class="sp-form-grid" @submit.prevent="submitDomain">
 				<div class="sp-field">
 					<label for="dom-name">Domain Name</label>
-					<input id="dom-name" v-model="form.domain" class="sp-input" type="text" placeholder="app.siliconempire.com" required />
+					<input id="dom-name" v-model="form.domain" class="sp-input" type="text" placeholder="example.com" required />
 				</div>
 				<div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
 					<div class="sp-field">
@@ -471,7 +481,7 @@
 				<form class="sp-form-grid" @submit.prevent="submitUser" style="padding-top: 10px; border-top: 1px solid var(--sp-border);">
 					<div style="display: grid; grid-template-columns: 1fr 1.2fr 115px; gap: 8px;">
 						<input v-model="form.userUsername" class="sp-input" style="min-width: 0;" type="text" placeholder="username" aria-label="New username" required />
-						<input v-model="form.userEmail" class="sp-input" style="min-width: 0;" type="email" placeholder="user@siliconpanel.com" aria-label="New user email" required />
+						<input v-model="form.userEmail" class="sp-input" style="min-width: 0;" type="email" placeholder="user@example.com" aria-label="New user email" required />
 						<select v-model="form.userRole" class="sp-input" style="min-width: 0;" aria-label="New user role">
 							<option value="User">User</option>
 							<option value="Administrator">Admin</option>
@@ -536,6 +546,9 @@
 									</div>
 								</td>
 							</tr>
+							<tr v-if="!(state.cronJobs && state.cronJobs.length)">
+								<td colspan="4" style="text-align: center; padding: 18px;">No cron jobs scheduled yet.</td>
+							</tr>
 						</tbody>
 					</table>
 				</div>
@@ -544,7 +557,7 @@
 						<input v-model="form.cronSchedule" class="sp-input sp-mono" style="min-width: 0;" type="text" placeholder="*/5 * * * *" aria-label="Cron schedule" required />
 						<input v-model="form.cronLabel" class="sp-input" style="min-width: 0;" type="text" placeholder="Task label (e.g. Queue Worker)" aria-label="Cron job label" />
 					</div>
-					<input v-model="form.cronCommand" class="sp-input sp-mono" style="min-width: 0;" type="text" placeholder="php /home/admin/web/siliconpanel.com/artisan schedule:run" aria-label="Cron command" required />
+					<input v-model="form.cronCommand" class="sp-input sp-mono" style="min-width: 0;" type="text" placeholder="php /home/admin/web/example.com/artisan schedule:run" aria-label="Cron command" required />
 					<div style="display: flex; justify-content: flex-end; gap: 8px;">
 						<button type="button" class="sp-btn sp-btn-ghost" @click="$emit('close')">Close</button>
 						<button type="submit" class="sp-btn sp-btn-primary">Add Cron Job</button>
@@ -598,6 +611,9 @@
 									</button>
 								</td>
 							</tr>
+							<tr v-if="!(state.dnsRecords && state.dnsRecords.length)">
+								<td colspan="4" style="text-align: center; padding: 18px;">No DNS records configured yet.</td>
+							</tr>
 						</tbody>
 					</table>
 				</div>
@@ -615,7 +631,7 @@
 							<option value="MX">MX</option>
 							<option value="NS">NS</option>
 						</select>
-						<input v-model="form.dnsValue" class="sp-input sp-mono" style="min-width: 0;" type="text" placeholder="198.51.100.24" aria-label="DNS value" required />
+						<input v-model="form.dnsValue" class="sp-input sp-mono" style="min-width: 0;" type="text" placeholder="10.0.0.10" aria-label="DNS value" required />
 					</div>
 					<div style="display: flex; justify-content: flex-end; gap: 8px;">
 						<button type="button" class="sp-btn sp-btn-ghost" @click="$emit('close')">Close</button>
@@ -652,18 +668,21 @@
 									</button>
 								</td>
 							</tr>
+							<tr v-if="!(state.redirects && state.redirects.length)">
+								<td colspan="4" style="text-align: center; padding: 18px;">No URL redirects configured yet.</td>
+							</tr>
 						</tbody>
 					</table>
 				</div>
 				<form class="sp-form-grid" @submit.prevent="submitRedirect" style="padding-top: 8px; border-top: 1px solid var(--sp-border);">
 					<div class="sp-field">
 						<label for="red-src">Source URL</label>
-						<input id="red-src" v-model="form.redSource" class="sp-input sp-mono" type="text" placeholder="http://www.siliconpanel.com" required />
+						<input id="red-src" v-model="form.redSource" class="sp-input sp-mono" type="text" placeholder="http://www.example.com" required />
 					</div>
 					<div style="display: grid; grid-template-columns: 1fr 110px; gap: 8px;">
 						<div class="sp-field">
 							<label for="red-tgt">Destination URL</label>
-							<input id="red-tgt" v-model="form.redTarget" class="sp-input sp-mono" type="text" placeholder="https://siliconpanel.com" required />
+							<input id="red-tgt" v-model="form.redTarget" class="sp-input sp-mono" type="text" placeholder="https://example.com" required />
 						</div>
 						<div class="sp-field">
 							<label for="red-code">HTTP Code</label>
@@ -699,6 +718,9 @@
 						</button>
 						<span v-else class="sp-status-text sp-status-ok">Acknowledged</span>
 					</div>
+				</div>
+				<div v-if="!(state.alerts && state.alerts.length)" class="sp-feed-item" style="cursor: default; text-align: center; color: var(--sp-text-muted);">
+					No system alerts.
 				</div>
 				<div style="display: flex; justify-content: flex-end;">
 					<button type="button" class="sp-btn sp-btn-primary" @click="$emit('close')">Close</button>
@@ -803,7 +825,7 @@ const form = reactive({
 	dbPassword: '',
 	dbEngine: 'MariaDB 10.11',
 	mailLocal: '',
-	mailDomain: 'siliconpanel.com',
+	mailDomain: '',
 	mailPassword: '',
 	mailQuota: 2048,
 	fileName: '',
@@ -813,12 +835,12 @@ const form = reactive({
 	fwPort: '',
 	fwSource: '0.0.0.0/0',
 	fwComment: '',
-	selectedDomain: 'siliconpanel.com',
+	selectedDomain: '',
 	appName: 'WordPress',
 	ftpUsername: '',
 	ftpPath: '',
 	ftpPassword: '',
-	subParentId: 'dom-1',
+	subParentId: '',
 	subPrefix: '',
 	dnsRecord: '',
 	dnsType: 'A',

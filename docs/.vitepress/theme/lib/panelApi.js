@@ -2,6 +2,10 @@
 // SiliconPanel
 // Created by MD MAINUL HASAN on 17/12/2026.
 // Copyright (c) 2026 Silicon Empire Ltd. All rights reserved.
+// Website: https://siliconempire.co.uk/
+// Privacy Policy: https://siliconempire.co.uk/privacy%20policy/
+// Support: https://siliconempire.co.uk/support/
+// License: GPLv3
 //
 // Frontend API client for Silicon Panel real backend (/api/*)
 // Holds optional bearer token strictly in JS memory (never localStorage) and uses HttpOnly cookies + CSRF header.
@@ -240,8 +244,11 @@ export const apiAddPackage = (payload) =>
 	requestJson('/api/panel/packages', { method: 'POST', body: JSON.stringify(payload) });
 export const apiDeletePackage = (id) =>
 	requestJson(`/api/panel/packages/${encodeURIComponent(id)}`, { method: 'DELETE' });
-export const apiApplyUpdates = (pkgId) =>
-	requestJson('/api/panel/updates/apply', { method: 'POST', body: JSON.stringify({ pkgId }) });
+export const apiApplyUpdates = (pkgId, pkg = null) =>
+	requestJson('/api/panel/updates/apply', {
+		method: 'POST',
+		body: JSON.stringify({ pkgId, ...(pkg ? { pkg } : {}) }),
+	});
 export const apiAckAlert = (id) =>
 	requestJson(`/api/panel/alerts/${encodeURIComponent(id)}/ack`, { method: 'POST' });
 

@@ -2,7 +2,13 @@
 // SiliconPanel
 // Created by MD MAINUL HASAN on 17/12/2026.
 // Copyright (c) 2026 Silicon Empire Ltd. All rights reserved.
+// Website: https://siliconempire.co.uk/
+// Privacy Policy: https://siliconempire.co.uk/privacy%20policy/
+// Support: https://siliconempire.co.uk/support/
+// License: GPLv3
 
+export const PANEL_VERSION = '1.0.0';
+export const PANEL_VERSION_TAG = `v${PANEL_VERSION}`;
 export const THEME_STORAGE_KEY = 'silicon-panel-theme';
 export const AUTH_STORAGE_KEY = 'silicon-panel-session';
 export const SILICON_LOGO_URL = '/logo.png';
@@ -45,7 +51,7 @@ export function buildRoundcubeLoginUrl(email = '', domain = '') {
 	const cleanEmail = String(email || '').trim().toLowerCase();
 	const derivedDomain =
 		String(domain || '').trim().toLowerCase() ||
-		(cleanEmail.includes('@') ? cleanEmail.split('@')[1] : 'siliconpanel.com');
+		(cleanEmail.includes('@') ? cleanEmail.split('@')[1] : '');
 	const params = new URLSearchParams();
 	if (cleanEmail) params.set('email', cleanEmail);
 	if (derivedDomain) params.set('domain', derivedDomain);
@@ -57,7 +63,7 @@ export function validateWebmailCredentials({ email, password }) {
 	const cleanEmail = String(email || '').trim().toLowerCase();
 	const rawPass = String(password || '');
 	if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
-		return { ok: false, error: 'Enter a valid email address (e.g. demos@siliconpanel.com).' };
+		return { ok: false, error: 'Enter a valid email address (e.g. user@example.com).' };
 	}
 	if (rawPass.length < 4) {
 		return { ok: false, error: 'Password must be at least 4 characters.' };
@@ -76,20 +82,32 @@ export function validateWebmailCredentials({ email, password }) {
 
 export function createInitialPanelState() {
 	return {
-		host: 'node-01.siliconempire.vps',
-		os: 'Ubuntu 24.04 (x86_64)',
-		panelVersion: 'v1.10.10',
-		loadAverage: '0.10 / 0.05 / 0.01',
-		uptime: '4 days',
-		panelUrl: 'https://panel.siliconpanel.com:8443',
-		diskTotalGb: 50,
-		baseDiskUsedGb: 10.7,
-		bandwidthUsedGb: 30,
-		bandwidthTotalGb: 200,
-		visitorsToday: 452,
-		cpuUsagePct: 18,
-		memoryUsedGb: 1.2,
-		memoryTotalGb: 4.0,
+		host: 'localhost',
+		os: 'Linux',
+		kernel: '',
+		cpuModel: '',
+		cpuCores: 1,
+		panelVersion: PANEL_VERSION_TAG,
+		loadAverage: '0.00 / 0.00 / 0.00',
+		uptime: '—',
+		panelUrl: '',
+		hostCliAvailable: false,
+		hostCliMode: 'preview',
+		hostBinDir: '/usr/local/siliconpanel/bin',
+		firewallStatus: 'unknown',
+		firewallBackend: 'none',
+		fail2banStatus: 'not-installed',
+		fail2banJails: [],
+		diskTotalGb: 0,
+		baseDiskUsedGb: 0,
+		diskUsedGb: 0,
+		diskPercent: 0,
+		bandwidthUsedGb: 0,
+		bandwidthTotalGb: 0,
+		visitorsToday: 0,
+		cpuUsagePct: 0,
+		memoryUsedGb: 0,
+		memoryTotalGb: 0,
 		currentDir: HOME_DIRECTORY,
 		serverSettings: {
 			panelPort: 8443,
@@ -98,492 +116,109 @@ export function createInitialPanelState() {
 			releaseBranch: 'stable',
 			phpCli: '8.3',
 			phpVersions: ['8.2', '8.3', '8.4'],
-			webmail: 'Roundcube',
+			webmail: 'Disabled',
 			dbAlias: 'phpmyadmin',
-			pmaSso: true,
+			pmaSso: false,
 			smtpRelayEnabled: false,
-			smtpRelayHost: 'smtp.siliconempire.io:587',
-			clamavEnabled: true,
-			spamassassinEnabled: true,
+			smtpRelayHost: '',
+			clamavEnabled: false,
+			spamassassinEnabled: false,
 			dnsClusterEnabled: false,
-			dnsClusterHost: 'ns2.siliconempire.io',
+			dnsClusterHost: '',
 			backupCompression: 'zstd',
 			backupRetention: 3,
-			remoteBackupType: 'sftp',
-			remoteBackupHost: 'backup-01.siliconempire.io',
+			remoteBackupType: 'local',
+			remoteBackupHost: '',
 			sshJail: true,
 			sftpJail: true,
-			systemQuota: true,
+			systemQuota: false,
 			cgroupsEnabled: false,
-			webTerminalEnabled: true,
+			webTerminalEnabled: false,
 			webTerminalPort: 8085,
 			fileManagerEnabled: true,
-			autoUpdates: true,
-			apiEnabled: true,
-			apiAllowedIps: '127.0.0.1, 198.51.100.24',
+			autoUpdates: false,
+			apiEnabled: false,
+			apiAllowedIps: '127.0.0.1',
 			demoMode: false,
 		},
-		domains: [
-			{
-				id: 'dom-1',
-				domain: 'siliconpanel.com',
-				ip: '198.51.100.24',
-				phpVersion: '8.3',
-				ssl: true,
-				status: 'active',
-				diskGb: 0.9,
-				visitorsToday: 268,
-				bandwidthGb: 16.4,
-				subdomains: ['panel.siliconpanel.com', 'docs.siliconpanel.com'],
-			},
-			{
-				id: 'dom-2',
-				domain: 'siliconempire.io',
-				ip: '198.51.100.24',
-				phpVersion: '8.3',
-				ssl: true,
-				status: 'active',
-				diskGb: 0.6,
-				visitorsToday: 124,
-				bandwidthGb: 9.8,
-				subdomains: ['api.siliconempire.io'],
-			},
-			{
-				id: 'dom-3',
-				domain: 'demos.siliconpanel.com',
-				ip: '198.51.100.24',
-				phpVersion: '8.2',
-				ssl: true,
-				status: 'active',
-				diskGb: 0.3,
-				visitorsToday: 60,
-				bandwidthGb: 3.8,
-				subdomains: [],
-			},
-		],
-		databases: [
-			{ id: 'db-1', name: 'admin_silicon_core', user: 'admin_core', host: 'localhost', sizeMb: 142, engine: 'MariaDB 10.11' },
-			{ id: 'db-2', name: 'admin_empire_crm', user: 'admin_crm', host: 'localhost', sizeMb: 88, engine: 'MariaDB 10.11' },
-			{ id: 'db-3', name: 'admin_wp_portal', user: 'admin_wp', host: 'localhost', sizeMb: 64, engine: 'MariaDB 10.11' },
-			{ id: 'db-4', name: 'admin_analytics', user: 'admin_metrics', host: 'localhost', sizeMb: 51, engine: 'MariaDB 10.11' },
-			{ id: 'db-5', name: 'admin_mail_store', user: 'admin_mail', host: 'localhost', sizeMb: 29, engine: 'MariaDB 10.11' },
-		],
-		mailDomains: [
-			{
-				id: 'mdom-1',
-				domain: 'siliconpanel.com',
-				antiVirus: true,
-				spamFilter: true,
-				dkim: true,
-				ssl: true,
-				webmail: 'Roundcube',
-				catchAll: '',
-				rateLimit: 200,
-				status: 'active',
-			},
-			{
-				id: 'mdom-2',
-				domain: 'siliconempire.io',
-				antiVirus: true,
-				spamFilter: true,
-				dkim: true,
-				ssl: true,
-				webmail: 'Roundcube',
-				catchAll: 'admin@siliconempire.io',
-				rateLimit: 500,
-				status: 'active',
-			},
-			{
-				id: 'mdom-3',
-				domain: 'demos.siliconpanel.com',
-				antiVirus: true,
-				spamFilter: true,
-				dkim: false,
-				ssl: false,
-				webmail: 'Roundcube',
-				catchAll: '',
-				rateLimit: 100,
-				status: 'active',
-			},
-		],
-		mailAccounts: [
-			{
-				id: 'mail-1',
-				email: 'demos@siliconpanel.com',
-				domain: 'siliconpanel.com',
-				quotaMb: 2048,
-				unlimitedQuota: false,
-				usedMb: 184,
-				rateLimit: 200,
-				status: 'active',
-				unreadCount: 4,
-				aliases: ['hello@siliconpanel.com'],
-				forwardTo: [],
-				doNotStoreForwarded: false,
-				autoReply: {
-					enabled: false,
-					subject: '',
-					message: '',
-				},
-				messages: [
-					{ id: 'msg-101', from: 'billing@siliconempire.io', subject: 'Invoice #SP-4821 Paid', snippet: 'Your monthly dedicated node renewal has cleared.', time: '14m ago', unread: true },
-					{ id: 'msg-102', from: 'alerts@node-01.siliconempire.vps', subject: 'SSL Certificate Renewed', snippet: 'Let’s Encrypt TLS certificate for siliconpanel.com renewed cleanly.', time: '1h ago', unread: true },
-					{ id: 'msg-103', from: 'ops@siliconempire.io', subject: 'Backup Verification Passed', snippet: 'Snapshot admin.2026-11-17_09-00.tar.zst checksum OK.', time: '3h ago', unread: true },
-					{ id: 'msg-104', from: 'support@siliconpanel.com', subject: 'Welcome to Silicon Panel Mail', snippet: 'DKIM, SPF, and Dovecot TLS are configured for this mailbox.', time: '1d ago', unread: true },
-				],
-			},
-			{
-				id: 'mail-2',
-				email: 'admin@siliconempire.io',
-				domain: 'siliconempire.io',
-				quotaMb: 5120,
-				unlimitedQuota: false,
-				usedMb: 640,
-				rateLimit: 500,
-				status: 'active',
-				unreadCount: 12,
-				aliases: ['root@siliconempire.io', 'ops@siliconempire.io'],
-				forwardTo: ['demos@siliconpanel.com'],
-				doNotStoreForwarded: false,
-				autoReply: {
-					enabled: true,
-					subject: 'Silicon Empire Support Received',
-					message: 'Thank you for contacting Silicon Empire Ltd. Our operations desk will respond within 2 hours.',
-				},
-				messages: [
-					{ id: 'msg-201', from: 'security@siliconempire.io', subject: 'Fail2Ban Daily Summary', snippet: '14 SSH probes mitigated on node-01.siliconempire.vps.', time: '22m ago', unread: true },
-					{ id: 'msg-202', from: 'deploy@siliconempire.io', subject: 'Release v1.10.10 Live', snippet: 'All health checks green across production web workers.', time: '2h ago', unread: true },
-					{ id: 'msg-203', from: 'dns@siliconempire.io', subject: 'DNSSEC Zone Signed', snippet: 'DS record published for siliconempire.io.', time: '5h ago', unread: true },
-				],
-			},
-			{
-				id: 'mail-3',
-				email: 'noreply@siliconpanel.com',
-				domain: 'siliconpanel.com',
-				quotaMb: 0,
-				unlimitedQuota: true,
-				usedMb: 42,
-				rateLimit: 300,
-				status: 'active',
-				unreadCount: 2,
-				aliases: [],
-				forwardTo: ['demos@siliconpanel.com'],
-				doNotStoreForwarded: false,
-				autoReply: {
-					enabled: false,
-					subject: '',
-					message: '',
-				},
-				messages: [
-					{ id: 'msg-301', from: 'mailer-daemon@node-01.siliconempire.vps', subject: 'Daily SMTP Queue Digest', snippet: '0 bounced messages, 184 delivered via TLS 1.3.', time: '45m ago', unread: true },
-					{ id: 'msg-302', from: 'cron@node-01.siliconempire.vps', subject: 'Cron Queue Completed', snippet: 'All scheduled maintenance queues finished with exit code 0.', time: '4h ago', unread: true },
-				],
-			},
-		],
-		files: [
-			{
-				id: 'home-1',
-				path: '/home/admin',
-				name: 'web',
-				type: 'dir',
-				permissions: '0751',
-				size: '4.0 KB',
-				modified: '2h ago',
-				content: '',
-			},
-			{
-				id: 'home-2',
-				path: '/home/admin',
-				name: 'mail',
-				type: 'dir',
-				permissions: '0750',
-				size: '4.0 KB',
-				modified: '5h ago',
-				content: '',
-			},
-			{
-				id: 'home-3',
-				path: '/home/admin',
-				name: 'conf',
-				type: 'dir',
-				permissions: '0750',
-				size: '4.0 KB',
-				modified: '1d ago',
-				content: '',
-			},
-			{
-				id: 'home-4',
-				path: '/home/admin',
-				name: 'tmp',
-				type: 'dir',
-				permissions: '0755',
-				size: '4.0 KB',
-				modified: '1d ago',
-				content: '',
-			},
-			{
-				id: 'home-5',
-				path: '/home/admin',
-				name: '.bashrc',
-				type: 'file',
-				permissions: '0644',
-				size: '3.7 KB',
-				modified: '4d ago',
-				content: '# Silicon Panel admin shell profile\nexport PATH="$HOME/bin:$PATH"\n',
-			},
-			{
-				id: 'home-6',
-				path: '/home/admin',
-				name: '.profile',
-				type: 'file',
-				permissions: '0644',
-				size: '807 B',
-				modified: '4d ago',
-				content: '# ~/.profile: executed by login shells\numask 022\n',
-			},
-			{
-				id: 'web-1',
-				path: '/home/admin/web',
-				name: 'siliconpanel.com',
-				type: 'dir',
-				permissions: '0751',
-				size: '4.0 KB',
-				modified: '2h ago',
-				content: '',
-			},
-			{
-				id: 'web-2',
-				path: '/home/admin/web',
-				name: 'siliconempire.io',
-				type: 'dir',
-				permissions: '0751',
-				size: '4.0 KB',
-				modified: '1d ago',
-				content: '',
-			},
-			{
-				id: 'sp-1',
-				path: '/home/admin/web/siliconpanel.com',
-				name: 'public_html',
-				type: 'dir',
-				permissions: '0751',
-				size: '4.0 KB',
-				modified: '2h ago',
-				content: '',
-			},
-			{
-				id: 'file-1',
-				path: '/home/admin/web/siliconpanel.com/public_html',
-				name: 'index.html',
-				type: 'file',
-				permissions: '0644',
-				size: '4.2 KB',
-				modified: '2h ago',
-				content: '<!doctype html>\n<html lang="en">\n  <head><title>Silicon Panel</title></head>\n  <body><h1>Powered by Silicon Empire Ltd</h1></body>\n</html>',
-			},
-			{
-				id: 'file-2',
-				path: '/home/admin/web/siliconpanel.com/public_html',
-				name: 'robots.txt',
-				type: 'file',
-				permissions: '0644',
-				size: '128 B',
-				modified: '1d ago',
-				content: 'User-agent: *\nAllow: /',
-			},
-			{
-				id: 'file-3',
-				path: '/home/admin/web/siliconpanel.com/public_html',
-				name: 'assets',
-				type: 'dir',
-				permissions: '0755',
-				size: '4.0 KB',
-				modified: '2d ago',
-				content: '',
-			},
-			{
-				id: 'file-4',
-				path: '/home/admin/web/siliconpanel.com/public_html',
-				name: '.htaccess',
-				type: 'file',
-				permissions: '0644',
-				size: '612 B',
-				modified: '3d ago',
-				content: 'RewriteEngine On\nRewriteCond %{HTTPS} off\nRewriteRule ^(.*)$ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]',
-			},
-		],
-		ftpAccounts: [
-			{ id: 'ftp-1', username: 'admin_web', domain: 'siliconpanel.com', path: '/home/admin/web/siliconpanel.com/public_html' },
-			{ id: 'ftp-2', username: 'empire_deploy', domain: 'siliconempire.io', path: '/home/admin/web/siliconempire.io/public_html' },
-		],
-		dnsRecords: [
-			{ id: 'dns-1', domain: 'siliconpanel.com', record: '@', type: 'A', value: '198.51.100.24', ttl: 14400 },
-			{ id: 'dns-2', domain: 'siliconpanel.com', record: 'www', type: 'CNAME', value: 'siliconpanel.com.', ttl: 14400 },
-			{ id: 'dns-3', domain: 'siliconpanel.com', record: 'mail', type: 'A', value: '198.51.100.24', ttl: 14400 },
-			{ id: 'dns-4', domain: 'siliconpanel.com', record: '@', type: 'MX', value: 'mail.siliconpanel.com.', ttl: 14400 },
-		],
-		redirects: [
-			{ id: 'red-1', source: 'http://siliconpanel.com', target: 'https://siliconpanel.com', code: '301' },
-		],
-		backups: [
-			{ id: 'bkp-1', filename: 'admin.2026-11-17_09-00.tar.zst', size: '1.84 GB', createdAt: '2h ago', type: 'Full Snapshot' },
-		],
+		domains: [],
+		databases: [],
+		mailDomains: [],
+		mailAccounts: [],
+		mailQueue: [],
+		files: [],
+		ftpAccounts: [],
+		dnsRecords: [],
+		redirects: [],
+		backups: [],
 		users: [
-			{ id: 'usr-1', username: 'admin', email: 'admin@siliconempire.io', role: 'Administrator', pkg: 'default', status: 'active' },
-			{ id: 'usr-2', username: 'mainul', email: 'mainul@siliconpanel.com', role: 'Administrator', pkg: 'empire-pro', status: 'active' },
-			{ id: 'usr-3', username: 'deploy', email: 'deploy@siliconempire.io', role: 'User', pkg: 'standard', status: 'active' },
+			{ id: 'usr-1', username: 'admin', email: '', role: 'Administrator', pkg: 'default', status: 'active' },
 		],
-		cronJobs: [
-			{
-				id: 'cron-1',
-				schedule: '0 2 * * *',
-				command: 'sudo /usr/local/siliconpanel/bin/v-backup-users',
-				label: 'Nightly User Backups',
-				status: 'active',
-			},
-			{
-				id: 'cron-2',
-				schedule: '*/15 * * * *',
-				command: 'sudo /usr/local/siliconpanel/bin/v-update-sys-queue letsencrypt',
-				label: 'SSL Renewal Queue',
-				status: 'active',
-			},
-			{
-				id: 'cron-3',
-				schedule: '0 4 * * 0',
-				command: 'sudo /usr/local/siliconpanel/bin/v-update-sys-queue traffic',
-				label: 'Weekly Bandwidth Rollup',
-				status: 'active',
-			},
-		],
-		firewallRules: [
-			{ id: 'fw-1', action: 'ACCEPT', protocol: 'TCP', port: '8443', source: '0.0.0.0/0', comment: 'Silicon Panel HTTPS', enabled: true },
-			{ id: 'fw-2', action: 'ACCEPT', protocol: 'TCP', port: '80,443', source: '0.0.0.0/0', comment: 'Nginx HTTP/HTTPS', enabled: true },
-			{ id: 'fw-3', action: 'ACCEPT', protocol: 'TCP', port: '22', source: '0.0.0.0/0', comment: 'OpenSSH Jailed', enabled: true },
-			{ id: 'fw-4', action: 'ACCEPT', protocol: 'TCP', port: '25,465,587,993', source: '0.0.0.0/0', comment: 'Exim & Dovecot Mail', enabled: true },
-		],
-		firewallBans: [
-			{ id: 'ban-1', ip: '203.0.113.45', chain: 'SSH', reason: 'Fail2Ban brute-force (14 attempts)', bannedAt: '4h ago' },
-			{ id: 'ban-2', ip: '192.0.2.88', chain: 'MAIL', reason: 'SMTP auth flood', bannedAt: '9h ago' },
-		],
-		services: [
-			{ id: 'svc-1', name: 'apache2', label: 'web server', status: 'running', uptime: '19 hours', cpu: '0.0', memory: '475 MB', configFile: '/etc/apache2/apache2.conf', config: 'Timeout 30\nKeepAlive On\nMaxKeepAliveRequests 100\nKeepAliveTimeout 5' },
-			{ id: 'svc-2', name: 'nginx', label: 'reverse proxy', status: 'running', uptime: '4 days', cpu: '0.2', memory: '148 MB', configFile: '/etc/nginx/nginx.conf', config: 'worker_processes auto;\nworker_connections 2048;\nclient_max_body_size 256m;\ngzip on;' },
-			{ id: 'svc-3', name: 'php8.3-fpm', label: 'php-fpm backend', status: 'running', uptime: '4 days', cpu: '0.4', memory: '312 MB', configFile: '/etc/php/8.3/fpm/php.ini', config: 'memory_limit = 512M\nupload_max_filesize = 128M\npost_max_size = 128M\nmax_execution_time = 60' },
-			{ id: 'svc-4', name: 'bind9', label: 'dns server', status: 'running', uptime: '2 days', cpu: '0.0', memory: '137 MB', configFile: '/etc/bind/named.conf.options', config: 'recursion no;\nallow-transfer { none; };\ndnssec-validation auto;' },
-			{ id: 'svc-5', name: 'clamav-daemon', label: 'email anti-virus', status: 'running', uptime: '4 days', cpu: '0.0', memory: '1014 MB', configFile: '/etc/clamav/clamd.conf', config: 'MaxThreads 4\nMaxFileSize 100M\nScanMail true' },
-			{ id: 'svc-6', name: 'spamassassin', label: 'email anti-spam', status: 'running', uptime: '4 days', cpu: '0.1', memory: '196 MB', configFile: '/etc/spamassassin/local.cf', config: 'required_score 5.0\nrewrite_header Subject [SPAM]' },
-			{ id: 'svc-7', name: 'cron', label: 'job scheduler', status: 'running', uptime: '4 days', cpu: '0.0', memory: '0 MB', configFile: '/etc/crontab', config: 'SHELL=/bin/sh\nPATH=/usr/local/sbin:/usr/local/bin:/sbin:/bin:/usr/sbin:/usr/bin' },
-			{ id: 'svc-8', name: 'dovecot', label: 'imap/pop3 server', status: 'running', uptime: '2 days', cpu: '0.0', memory: '18 MB', configFile: '/etc/dovecot/dovecot.conf', config: 'protocols = imap pop3 sieve\nssl = required\nssl_min_protocol = TLSv1.2' },
-			{ id: 'svc-9', name: 'exim4', label: 'mail server', status: 'running', uptime: '2 days', cpu: '0.0', memory: '17 MB', configFile: '/etc/exim4/exim4.conf.template', config: 'smtp_accept_max = 100\nmessage_size_limit = 50M\ntls_advertise_hosts = *' },
-			{ id: 'svc-10', name: 'fail2ban', label: 'brute-force protection', status: 'running', uptime: '4 days', cpu: '0.0', memory: '143 MB', configFile: '/etc/fail2ban/jail.local', config: 'bantime = 600\nfindtime = 600\nmaxretry = 5' },
-			{ id: 'svc-11', name: 'iptables', label: 'firewall', status: 'running', uptime: '0 minutes', cpu: '0.0', memory: '0 MB', configFile: '/usr/local/siliconpanel/data/firewall/rules.conf', config: 'POLICY_INPUT=DROP\nPOLICY_OUTPUT=ACCEPT' },
-			{ id: 'svc-12', name: 'mariadb', label: 'database server', status: 'running', uptime: '4 days', cpu: '0.1', memory: '808 MB', configFile: '/etc/mysql/mariadb.conf.d/50-server.cnf', config: 'max_connections = 200\ninnodb_buffer_pool_size = 512M\nmax_allowed_packet = 64M' },
-			{ id: 'svc-13', name: 'vsftpd', label: 'ftp server', status: 'running', uptime: '4 days', cpu: '0.0', memory: '12 MB', configFile: '/etc/vsftpd.conf', config: 'anonymous_enable=NO\nlocal_enable=YES\nchroot_local_user=YES\nssl_enable=YES' },
-			{ id: 'svc-14', name: 'ssh', label: 'openssh server', status: 'running', uptime: '4 days', cpu: '0.0', memory: '18 MB', configFile: '/etc/ssh/sshd_config', config: 'Port 22\nPermitRootLogin prohibit-password\nPasswordAuthentication yes' },
-		],
-		systemIps: [
-			{ id: 'ip-1', ip: '198.51.100.24', netmask: '255.255.255.0', iface: 'eth0', nat: '', owner: 'admin', status: 'shared', domains: 3 },
-		],
+		cronJobs: [],
+		firewallRules: [],
+		firewallBans: [],
+		services: [],
+		systemIps: [],
+		liveNetworkInterfaces: [],
 		userPackages: [
 			{ id: 'pkg-1', name: 'default', webDomains: 'Unlimited', mailAccounts: 'Unlimited', databases: 'Unlimited', diskQuota: '50 GB', bandwidth: '200 GB', backups: 3 },
-			{ id: 'pkg-2', name: 'empire-pro', webDomains: '25', mailAccounts: '50', databases: '25', diskQuota: '25 GB', bandwidth: '100 GB', backups: 5 },
-			{ id: 'pkg-3', name: 'standard', webDomains: '5', mailAccounts: '10', databases: '5', diskQuota: '10 GB', bandwidth: '50 GB', backups: 1 },
 		],
-		systemUpdates: [
-			{ id: 'upd-1', pkg: 'siliconpanel', description: 'Silicon Panel Core Control Plane', current: '1.10.10', latest: '1.10.10', status: 'up-to-date' },
-			{ id: 'upd-2', pkg: 'siliconpanel-nginx', description: 'Internal Control Panel NGINX Engine', current: '1.27.3', latest: '1.27.4', status: 'update-available' },
-			{ id: 'upd-3', pkg: 'siliconpanel-php', description: 'Internal Control Panel PHP Runtime', current: '8.3.14', latest: '8.3.16', status: 'update-available' },
-			{ id: 'upd-4', pkg: 'nginx', description: 'NGINX Edge Reverse Proxy', current: '1.26.2', latest: '1.26.2', status: 'up-to-date' },
-			{ id: 'upd-5', pkg: 'mariadb-server', description: 'MariaDB Relational Database Engine', current: '10.11.9', latest: '10.11.10', status: 'update-available' },
-			{ id: 'upd-6', pkg: 'fail2ban', description: 'Intrusion Prevention Daemon', current: '1.1.0', latest: '1.1.0', status: 'up-to-date' },
-		],
-		authLogs: [
-			{ id: 'auth-1', user: 'admin', ip: '198.51.100.12', status: 'success', agent: 'Silicon Panel Web Session', time: '12m ago' },
-			{ id: 'auth-2', user: 'mainul', ip: '198.51.100.12', status: 'success', agent: 'SSH Key Auth (ed25519)', time: '3h ago' },
-			{ id: 'auth-3', user: 'root', ip: '203.0.113.45', status: 'failed', agent: 'Blocked by Fail2Ban SSH jail', time: '4h ago' },
-		],
-		alerts: [
-			{
-				id: 'alt-1',
-				title: 'Automatic snapshot completed',
-				detail: 'Archive admin.2026-11-17_09-00.tar.zst verified cleanly on local storage.',
-				severity: 'info',
-				time: '2h ago',
-				acknowledged: false,
-			},
-			{
-				id: 'alt-2',
-				title: 'Fail2Ban mitigated 14 SSH probes',
-				detail: 'Source IPs added to temporary ipset jail via v-add-firewall-ban.',
-				severity: 'warning',
-				time: '4h ago',
-				acknowledged: false,
-			},
-		],
-		empireFeed: [
-			{
-				id: 'feed-1',
-				title: 'Security Shield 2.6 Active',
-				subtitle: 'Micro-kernel hardened',
-			},
-			{
-				id: 'feed-2',
-				title: 'PHP 8.3 & Node 22',
-				subtitle: 'Runtime updated',
-			},
-		],
-		auditLog: [
-			{
-				id: 'log-1',
-				icon: 'file',
-				message: 'Backup archive created',
-				time: '2h ago',
-			},
-			{
-				id: 'log-2',
-				icon: 'user-plus',
-				message: 'Mailbox configured: demos@siliconpanel.com',
-				time: '5h ago',
-			},
-		],
+		systemUpdates: [],
+		sshKeys: [],
+		accessKeys: [],
+		authLogs: [],
+		alerts: [],
+		auditLog: [],
 	};
 }
 
 export function computeKpis(state) {
-	const activeDomains = state.domains.filter((d) => d.status === 'active').length;
-	const domainDisk = state.domains.reduce((sum, d) => sum + (Number(d.diskGb) || 0), 0);
-	const diskUsedGb = Number((state.baseDiskUsedGb + domainDisk).toFixed(1));
-	const diskPercent = Math.min(100, Math.round((diskUsedGb / state.diskTotalGb) * 100));
-	const databasesCount = state.databases.length;
-	const databaseUsedMb = state.databases.reduce((sum, db) => sum + (Number(db.sizeMb) || 0), 0);
-	const mailAccountsCount = state.mailAccounts.length;
-	const mailUsedMb = state.mailAccounts.reduce((sum, m) => sum + (Number(m.usedMb) || 0), 0);
-	const bandwidthPercent = Math.min(
-		100,
-		Math.round((state.bandwidthUsedGb / state.bandwidthTotalGb) * 100),
-	);
-	const unreadAlertsCount = state.alerts.filter((a) => !a.acknowledged).length;
+	const domains = state.domains || [];
+	const databases = state.databases || [];
+	const mailAccounts = state.mailAccounts || [];
+	const alerts = state.alerts || [];
+	const activeDomains = domains.filter((d) => d.status === 'active').length;
+	const domainDisk = domains.reduce((sum, d) => sum + (Number(d.diskGb) || 0), 0);
+	const diskTotalGb = Number(state.diskTotalGb) || 0;
+	const diskUsedGb =
+		typeof state.diskUsedGb === 'number' && state.diskUsedGb > 0
+			? Number(state.diskUsedGb.toFixed(1))
+			: Number(((Number(state.baseDiskUsedGb) || 0) + domainDisk).toFixed(1));
+	const diskPercent =
+		typeof state.diskPercent === 'number'
+			? Math.min(100, Math.max(0, state.diskPercent))
+			: diskTotalGb > 0
+				? Math.min(100, Math.round((diskUsedGb / diskTotalGb) * 100))
+				: 0;
+	const databasesCount = databases.length;
+	const databaseUsedMb = databases.reduce((sum, db) => sum + (Number(db.sizeMb) || 0), 0);
+	const mailAccountsCount = mailAccounts.length;
+	const mailUsedMb = mailAccounts.reduce((sum, m) => sum + (Number(m.usedMb) || 0), 0);
+	const bandwidthUsedGb = Number(state.bandwidthUsedGb) || 0;
+	const bandwidthTotalGb = Number(state.bandwidthTotalGb) || 0;
+	const bandwidthPercent =
+		bandwidthTotalGb > 0 ? Math.min(100, Math.round((bandwidthUsedGb / bandwidthTotalGb) * 100)) : 0;
+	const unreadAlertsCount = alerts.filter((a) => !a.acknowledged).length;
 
 	return {
 		activeDomains,
-		totalDomains: state.domains.length,
+		totalDomains: domains.length,
 		diskUsedGb,
-		diskTotalGb: state.diskTotalGb,
+		diskTotalGb,
 		diskPercent,
 		databasesCount,
 		databaseUsedMb,
 		mailAccountsCount,
 		mailUsedMb,
-		bandwidthUsedGb: state.bandwidthUsedGb,
-		bandwidthTotalGb: state.bandwidthTotalGb,
+		bandwidthUsedGb,
+		bandwidthTotalGb,
 		bandwidthPercent,
 		unreadAlertsCount,
 	};
 }
 
 export function computeSiteStats(state) {
-	const rows = state.domains.map((d) => ({
+	const rows = (state.domains || []).map((d) => ({
 		id: d.id,
 		domain: d.domain,
 		status: d.status,
@@ -592,7 +227,7 @@ export function computeSiteStats(state) {
 		bandwidthGb: Number(d.bandwidthGb) || 0,
 		diskGb: Number(d.diskGb) || 0,
 	}));
-	const totalVisitors = rows.reduce((sum, r) => sum + r.visitorsToday, 0) || state.visitorsToday;
+	const totalVisitors = rows.reduce((sum, r) => sum + r.visitorsToday, 0) || Number(state.visitorsToday) || 0;
 	const totalBandwidthGb = Number(
 		rows.reduce((sum, r) => sum + r.bandwidthGb, 0).toFixed(1),
 	);
@@ -628,7 +263,7 @@ function appendAudit(state, message, icon = 'file') {
 	return [entry, ...state.auditLog].slice(0, 12);
 }
 
-export function addDomain(state, { domain, ip = '198.51.100.24', phpVersion = '8.3', ssl = true }) {
+export function addDomain(state, { domain, ip = '127.0.0.1', phpVersion = '8.3', ssl = true }) {
 	const clean = String(domain || '').trim().toLowerCase();
 	if (!clean?.includes('.')) {
 		return { ok: false, error: 'Please enter a valid domain name (e.g. example.com).' };
@@ -639,11 +274,11 @@ export function addDomain(state, { domain, ip = '198.51.100.24', phpVersion = '8
 	const nextDomain = {
 		id: `dom-${Date.now()}`,
 		domain: clean,
-		ip: ip.trim() || '198.51.100.24',
+		ip: ip.trim() || '127.0.0.1',
 		phpVersion,
 		ssl: Boolean(ssl),
 		status: 'active',
-		diskGb: 0.2,
+		diskGb: 0,
 		subdomains: [],
 	};
 	return {
@@ -651,7 +286,7 @@ export function addDomain(state, { domain, ip = '198.51.100.24', phpVersion = '8
 		state: {
 			...state,
 			domains: [nextDomain, ...state.domains],
-			auditLog: appendAudit(state, `Web domain added: ${clean} (v-add-web-domain)`, 'globe'),
+			auditLog: appendAudit(state, `Web domain added: ${clean} (sp-add-web-domain)`, 'globe'),
 		},
 	};
 }
@@ -1144,14 +779,15 @@ export function toggleFirewallRule(state, id) {
 }
 
 export function addDnsRecord(state, { domain, record, type = 'A', value, ttl = 14400 }) {
+	const cleanDomain = String(domain || '').trim().toLowerCase();
 	const cleanRecord = String(record || '').trim();
 	const cleanValue = String(value || '').trim();
-	if (!cleanRecord || !cleanValue) {
-		return { ok: false, error: 'Record host and target value are required.' };
+	if (!cleanDomain || !cleanRecord || !cleanValue) {
+		return { ok: false, error: 'Domain, record host, and target value are required.' };
 	}
 	const next = {
 		id: `dns-${Date.now()}`,
-		domain: domain || 'siliconpanel.com',
+		domain: cleanDomain,
 		record: cleanRecord,
 		type,
 		value: cleanValue,
@@ -1252,7 +888,7 @@ export function recordLoginAudit(state, username) {
 export function updateServerSettings(state, payload) {
 	const cleanHost = String(payload.host || '').trim().toLowerCase();
 	if (!cleanHost?.includes('.') || !/^[a-z0-9.-]+$/.test(cleanHost)) {
-		return { ok: false, error: 'Enter a valid server hostname (e.g. node-01.siliconempire.vps).' };
+		return { ok: false, error: 'Enter a valid server hostname (e.g. server.example.com).' };
 	}
 	const portNum = Number(payload.panelPort);
 	if (!Number.isInteger(portNum) || portNum < 1024 || portNum > 65535) {
@@ -1373,7 +1009,7 @@ export function rebootServer(state) {
 export function addSystemIp(state, { ip, netmask = '255.255.255.0', iface = 'eth0', nat = '', owner = 'admin', status = 'shared' }) {
 	const cleanIp = String(ip || '').trim();
 	if (!/^(\d{1,3}\.){3}\d{1,3}$/.test(cleanIp)) {
-		return { ok: false, error: 'Enter a valid IPv4 address (e.g. 198.51.100.42).' };
+		return { ok: false, error: 'Enter a valid IPv4 address (e.g. 10.0.0.10).' };
 	}
 	if (state.systemIps.some((item) => item.ip === cleanIp)) {
 		return { ok: false, error: `IP address "${cleanIp}" is already configured.` };
@@ -1465,7 +1101,7 @@ export function applySystemUpdates(state, pkgId = null) {
 			state,
 			pkgId
 				? `Package updated: ${state.systemUpdates.find((u) => u.id === pkgId)?.pkg}`
-				: `Installed ${updatedCount} system update(s) (v-update-sys-hestia-all)`,
+				: `Installed ${updatedCount} system update(s) (sp-update-sys)`,
 			'shield',
 		),
 	};

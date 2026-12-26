@@ -1,7 +1,11 @@
 // server/security.test.ts
-// SiliconPanel
-// Created by MD MAINUL HASAN on 24/12/2026.
+// Silicon Panel — Backend Security, Host Telemetry & Production Parity Test Suite
+// Created by MD MAINUL HASAN on 25/12/2026.
 // Copyright (c) 2026 Silicon Empire Ltd. All rights reserved.
+// Website: https://siliconempire.co.uk/
+// Privacy Policy: https://siliconempire.co.uk/privacy%20policy/
+// Support: https://siliconempire.co.uk/support/
+// License: GPLv3
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -23,6 +27,7 @@ import {
 	dbAddFirewallRule,
 	dbAddFtpAccount,
 	dbAddMailAccount,
+	dbAddMailDomain,
 	dbAddRedirect,
 	dbAddSshKey,
 	dbAddUser,
@@ -96,7 +101,17 @@ import {
 	ALLOWLISTED_HOST_COMMANDS,
 	configureHostCliForTest,
 	executeHostCli,
+	isDemoModeEnabled,
 	normalizeCanonicalCommand,
+	PANEL_VERSION,
+	PANEL_VERSION_TAG,
+	parseAptUpgradableOutput,
+	parseFail2BanBannedIps,
+	parseFail2BanJailList,
+	parseIptablesRulesOutput,
+	parseProcMeminfo,
+	parseSystemctlShowOutput,
+	parseUfwStatusOutput,
 	sanitizeCliArg,
 } from './systemBridge.ts';
 
@@ -278,18 +293,32 @@ test('SQLite DB first-run claim, TOTP 2FA lifecycle, API key auth, multi-tenant 
 	assert.equal(dbDisableTotp('admin', generateTotpCode(setup2fa.secret)).ok, true);
 	assert.equal(dbGetTwoFactorStatus('admin').enabled, false);
 
-	// 4. Domain, FTP, DNS, Redirect, SSH Key, Access Key CRUD & API Key Auth
-	assert.equal(dbAddDomain({ domain: 'prod.siliconempire.io', phpVersion: '8.4' }).ok, true);
+	// 0. Fresh clean-slate database has zero fake domains, databases, mail, rules, bans, or updates
+	const freshState = getFullPanelState() as Record<string, unknown>;
+	assert.equal(freshState.panelVersion, 'v1.0.0');
+	assert.equal((freshState.domains as unknown[]).length, 0);
+	assert.equal((freshState.databases as unknown[]).length, 0);
+	assert.equal((freshState.mailDomains as unknown[]).length, 0);
+	assert.equal((freshState.mailAccounts as unknown[]).length, 0);
+	assert.equal((freshState.firewallRules as unknown[]).length, 0);
+	assert.equal((freshState.firewallBans as unknown[]).length, 0);
+	assert.equal((freshState.systemUpdates as unknown[]).length, 0);
+	assert.equal((freshState.backups as unknown[]).length, 0);
+	assert.equal((freshState.alerts as unknown[]).length, 0);
+
+	// 4. Domain, Database, FTP, DNS, Redirect, SSH Key, Access Key CRUD & API Key Auth
+	assert.equal(dbAddDomain({ domain: 'prod.example.io', phpVersion: '8.4' }).ok, true);
+	assert.equal(dbAddDatabase({ name: 'admin_core', user: 'admin_usr', password: 'DbPassword#2026' }).ok, true);
 	assert.equal(
-		dbAddFtpAccount({ username: 'ci_deploy', domain: 'siliconpanel.com', password: 'FtpPassword99!' }).ok,
+		dbAddFtpAccount({ username: 'ci_deploy', domain: 'prod.example.io', password: 'FtpPassword99!' }).ok,
 		true,
 	);
 	assert.equal(
-		dbAddDnsRecord({ domain: 'siliconpanel.com', record: 'cdn', type: 'A', value: '198.51.100.88' }).ok,
+		dbAddDnsRecord({ domain: 'prod.example.io', record: 'cdn', type: 'A', value: '198.51.100.88' }).ok,
 		true,
 	);
 	assert.equal(
-		dbAddRedirect({ source: 'http://old.siliconpanel.com', target: 'https://siliconpanel.com', code: '301' }).ok,
+		dbAddRedirect({ source: 'http://old.example.io', target: 'https://prod.example.io', code: '301' }).ok,
 		true,
 	);
 	assert.equal(
@@ -353,26 +382,35 @@ test('SQLite DB first-run claim, TOTP 2FA lifecycle, API key auth, multi-tenant 
 	assert.equal(dbDeleteDatabase(tenantStateAfter.databases[0].id, tenantActor).ok, true);
 
 	// 6. Real Mail Account + Roundcube scrypt auth + local delivery + auto-reply
+	assert.equal(dbAddMailDomain({ domain: 'prod.example.io', antiVirus: false, spamFilter: true, dkim: true, ssl: true }).ok, true);
+	assert.equal(
+		dbAddMailAccount({
+			localPart: 'inbox',
+			domain: 'prod.example.io',
+			password: 'InboxPassword99!',
+		}).ok,
+		true,
+	);
 	const mailCreate = dbAddMailAccount({
 		localPart: 'ops',
-		domain: 'siliconpanel.com',
+		domain: 'prod.example.io',
 		password: 'MailPassword99!',
-		sendCredentialsTo: 'demos@siliconpanel.com',
+		sendCredentialsTo: 'inbox@prod.example.io',
 	});
 	assert.equal(mailCreate.ok, true);
-	assert.equal(authenticateWebmail('ops@siliconpanel.com', 'WrongPass').ok, false);
-	assert.equal(authenticateWebmail('ops@siliconpanel.com', 'MailPassword99!').ok, true);
+	assert.equal(authenticateWebmail('ops@prod.example.io', 'WrongPass').ok, false);
+	assert.equal(authenticateWebmail('ops@prod.example.io', 'MailPassword99!').ok, true);
 
-	const sendRes = dbSendWebmailMessage('ops@siliconpanel.com', {
-		to: 'demos@siliconpanel.com',
+	const sendRes = dbSendWebmailMessage('ops@prod.example.io', {
+		to: 'inbox@prod.example.io',
 		subject: 'Node Health Check',
 		body: 'All services healthy.',
 	});
 	assert.equal(sendRes.ok, true);
 	if (sendRes.ok) assert.equal(sendRes.deliveredLocally, true);
 
-	const demosMsgs = dbGetWebmailMessages('demos@siliconpanel.com');
-	assert.ok(demosMsgs.some((m) => m.subject === 'Node Health Check'));
+	const inboxMsgs = dbGetWebmailMessages('inbox@prod.example.io');
+	assert.ok(inboxMsgs.some((m) => m.subject === 'Node Health Check'));
 
 	// 7. Real backup create, restore, delete
 	const bkp = dbCreateRealBackup('Unit Test Backup');
@@ -388,7 +426,7 @@ test('SQLite DB first-run claim, TOTP 2FA lifecycle, API key auth, multi-tenant 
 	const dnsRow = st.dnsRecords.find((d) => d.record === 'cdn');
 	assert.ok(dnsRow);
 	dbDeleteDnsRecord(dnsRow.id);
-	const redRow = st.redirects.find((r) => r.source === 'http://old.siliconpanel.com');
+	const redRow = st.redirects.find((r) => r.source === 'http://old.example.io');
 	assert.ok(redRow);
 	dbDeleteRedirect(redRow.id);
 
@@ -893,7 +931,7 @@ test('Final v1.0.0 release security hardening, attribution links, zero-bloat hyg
 	const installer = fs.readFileSync(path.resolve(root, 'install/sp-install.sh'), 'utf8');
 	const dashboard = fs.readFileSync(path.resolve(root, 'docs/.vitepress/theme/components/SiliconDashboard.vue'), 'utf8');
 	for (const content of [readme, installer, dashboard]) {
-		assert.match(content, /Created by MD MAINUL HASAN on (17|24)\/12\/2026/);
+		assert.match(content, /Created by MD MAINUL HASAN on (17|24|25)\/12\/2026/);
 		assert.match(content, /Copyright \(c\) 2026 Silicon Empire Ltd\. All rights reserved\./);
 		assert.match(content, /https:\/\/siliconempire\.co\.uk\//);
 		assert.match(content, /https:\/\/siliconempire\.co\.uk\/privacy%20policy\//);
@@ -1079,6 +1117,135 @@ test('v1.0.0 upstream parity: critical HestiaCP security fixes, IPv6/HTTP3/Dovec
 	assert.equal(fs.existsSync(path.resolve(root, 'crowdin.yml')), false);
 	assert.equal(fs.existsSync(path.resolve(root, '.github/workflows/crowdin.yml')), false);
 });
+
+test('Production host control v1.0.0: zero mock fallbacks, Linux host parsers, CLI/sudoers/bin 1:1 parity, and installer fixes', () => {
+	const root = process.cwd();
+	const read = (rel: string) => fs.readFileSync(path.resolve(root, rel), 'utf8');
+
+	// 1. Single source of truth for version 1.0.0
+	assert.equal(PANEL_VERSION, '1.0.0');
+	assert.equal(PANEL_VERSION_TAG, 'v1.0.0');
+
+	// 2. Demo mode is strictly opt-in and never enabled when host CLI or production is active
+	const prevDemo = process.env.SILICON_DEMO_MODE;
+	const prevHost = process.env.SILICON_ENABLE_HOST_CLI;
+	const prevNodeEnv = process.env.NODE_ENV;
+	try {
+		delete process.env.SILICON_DEMO_MODE;
+		delete process.env.SILICON_ENABLE_HOST_CLI;
+		process.env.NODE_ENV = 'development';
+		assert.equal(isDemoModeEnabled(), false);
+
+		process.env.SILICON_DEMO_MODE = 'true';
+		assert.equal(isDemoModeEnabled(), true);
+
+		process.env.SILICON_ENABLE_HOST_CLI = 'true';
+		assert.equal(isDemoModeEnabled(), false);
+
+		delete process.env.SILICON_ENABLE_HOST_CLI;
+		process.env.NODE_ENV = 'production';
+		assert.equal(isDemoModeEnabled(), false);
+	} finally {
+		if (prevDemo === undefined) delete process.env.SILICON_DEMO_MODE;
+		else process.env.SILICON_DEMO_MODE = prevDemo;
+		if (prevHost === undefined) delete process.env.SILICON_ENABLE_HOST_CLI;
+		else process.env.SILICON_ENABLE_HOST_CLI = prevHost;
+		if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+		else process.env.NODE_ENV = prevNodeEnv;
+	}
+
+	// 3. Real /proc/meminfo parser (never exceeds total host RAM)
+	const mem = parseProcMeminfo(
+		'MemTotal:        1024000 kB\nMemFree:          128000 kB\nMemAvailable:     512000 kB\nBuffers:           32000 kB\n',
+	);
+	assert.ok(mem);
+	assert.equal(mem.totalMb, 1000);
+	assert.equal(mem.usedMb, 500);
+	assert.equal(mem.usedPercent, 50);
+
+	// 4. Real systemctl show parser (running, stopped, failed, not-installed)
+	const runningSvc = parseSystemctlShowOutput(
+		'LoadState=loaded\nActiveState=active\nSubState=running\nMemoryCurrent=33554432\nActiveEnterTimestampMonotonic=1000000\nActiveEnterTimestamp=2026-12-25 10:00:00 UTC\n',
+		Date.parse('2026-12-25T12:30:00Z'),
+	);
+	assert.equal(runningSvc.status, 'running');
+	assert.equal(runningSvc.installed, true);
+	assert.equal(runningSvc.memory, '32 MB');
+	assert.equal(runningSvc.uptime, '2h 30m');
+
+	const notInstalledSvc = parseSystemctlShowOutput('LoadState=not-found\nActiveState=inactive\nSubState=dead\nMemoryCurrent=[not set]\n');
+	assert.equal(notInstalledSvc.status, 'not-installed');
+	assert.equal(notInstalledSvc.installed, false);
+	assert.equal(notInstalledSvc.memory, '—');
+	assert.equal(notInstalledSvc.uptime, '—');
+
+	const failedSvc = parseSystemctlShowOutput('LoadState=loaded\nActiveState=failed\nSubState=failed\nMemoryCurrent=0\n');
+	assert.equal(failedSvc.status, 'failed');
+
+	// 5. Real apt list --upgradable parser
+	const updates = parseAptUpgradableOutput(
+		'Listing... Done\nnginx/jammy-updates 1.24.0-2ubuntu1 amd64 [upgradable from: 1.24.0-1ubuntu1]\nopenssl/jammy-security 3.0.2-0ubuntu1.19 amd64 [upgradable from: 3.0.2-0ubuntu1.18]\n',
+	);
+	assert.equal(updates.length, 2);
+	assert.equal(updates[0].pkg, 'nginx');
+	assert.equal(updates[0].current, '1.24.0-1ubuntu1');
+	assert.equal(updates[0].latest, '1.24.0-2ubuntu1');
+	assert.equal(updates[1].pkg, 'openssl');
+
+	// 6. Real Fail2Ban & UFW/iptables parsers
+	const jails = parseFail2BanJailList('Status\n|- Number of jail:\t2\n`- Jail list:\tsshd, siliconpanel-auth\n');
+	assert.deepEqual(jails, ['sshd', 'siliconpanel-auth']);
+	const banned = parseFail2BanBannedIps('sshd', '   |- Currently banned:\t2\n   `- Banned IP list:\t203.0.113.10 198.51.100.7\n');
+	assert.equal(banned.length, 2);
+	assert.equal(banned[0].ip, '203.0.113.10');
+	assert.equal(banned[0].chain, 'SSHD');
+
+	const ufwParsed = parseUfwStatusOutput(
+		'Status: active\n\n     To                         Action      From\n     --                         ------      ----\n[ 1] 22/tcp                     ALLOW IN    Anywhere                   # SSH\n[ 2] 8443/tcp                   ALLOW IN    Anywhere                   # Silicon Panel\n',
+	);
+	assert.equal(ufwParsed.status, 'active');
+	assert.equal(ufwParsed.rules.length, 2);
+	assert.equal(ufwParsed.rules[0].port, '22');
+	assert.equal(ufwParsed.rules[0].action, 'ACCEPT');
+	assert.equal(ufwParsed.rules[1].port, '8443');
+
+	const iptRules = parseIptablesRulesOutput(
+		'-A INPUT -p tcp --dport 443 -j ACCEPT\n-A INPUT -s 10.0.0.0/8 -p udp --dport 53 -j DROP\n',
+	);
+	assert.equal(iptRules.length, 2);
+	assert.equal(iptRules[0].port, '443');
+	assert.equal(iptRules[1].action, 'DROP');
+	assert.equal(iptRules[1].source, '10.0.0.0/8');
+
+	// 7. 1:1 parity across ALLOWLISTED_HOST_COMMANDS, bin/ scripts, and siliconpanel.sudoers
+	const sudoersText = read('install/common/security/siliconpanel.sudoers');
+	for (const cmd of ALLOWLISTED_HOST_COMMANDS) {
+		assert.ok(sudoersText.includes(`/usr/local/siliconpanel/bin/${cmd}`), `Missing ${cmd} in sudoers`);
+		const spPath = path.resolve(root, 'bin', cmd);
+		const vPath = path.resolve(root, 'bin', cmd.replace(/^sp-/, 'v-'));
+		assert.equal(
+			fs.existsSync(spPath) || fs.existsSync(vPath),
+			true,
+			`Allowlisted host command "${cmd}" has neither bin/${cmd} nor bin/${cmd.replace(/^sp-/, 'v-')}`,
+		);
+	}
+	assert.equal(fs.existsSync(path.resolve(root, 'bin/sp-update-sys')), true);
+	execFileSync('bash', ['-n', path.resolve(root, 'bin/sp-update-sys')], { stdio: 'pipe' });
+
+	// 8. Installer & health-check regression guards
+	const installer = read('install/sp-install.sh');
+	assert.match(installer, /gpg --dearmor --yes/);
+	assert.match(installer, /SILICON_ENABLE_HOST_CLI=true/);
+	assert.match(installer, /SILICON_DEMO_MODE=false/);
+	assert.match(installer, /webmail_mode="disabled"/);
+	assert.match(installer, /SILICON_WEBMAIL_MODE=/);
+	assert.match(installer, /package-lock\.json/);
+
+	const health = read('install/sp-health-check.sh');
+	assert.equal(/printf '---/.test(health), false, 'sp-health-check.sh must not pass raw leading dashes to printf');
+	assert.match(health, /sp-update-sys/);
+});
+
 
 
 

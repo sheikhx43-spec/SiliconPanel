@@ -1,5 +1,27 @@
+<!--
+  docs/.vitepress/theme/components/dashboard/MailManagementView.vue
+  SiliconPanel
+  Created by MD MAINUL HASAN on 17/12/2026.
+  Copyright (c) 2026 Silicon Empire Ltd. All rights reserved.
+  Website: https://siliconempire.co.uk/
+  Privacy Policy: https://siliconempire.co.uk/privacy%20policy/
+  Support: https://siliconempire.co.uk/support/
+  License: GPLv3
+-->
 <template>
 	<section class="sp-subview-stack" aria-label="Mail Accounts">
+		<div v-if="mailStackNotInstalled" class="sp-card" role="status" data-testid="mail-not-installed-banner">
+			<div class="sp-view-header">
+				<div>
+					<h2 class="sp-view-title" style="font-size: 15px;">Mail Stack Not Installed</h2>
+					<p class="sp-view-sub">
+						Exim4 and Dovecot are not installed on this server (e.g. <code class="sp-mono">--profile lowram</code> or <code class="sp-mono">--mail no</code>). Mail provisioning actions are disabled.
+					</p>
+				</div>
+				<span class="sp-status-text sp-status-muted">Not installed</span>
+			</div>
+		</div>
+
 		<!-- BLOCK 1: EMAIL DOMAINS (Top Block) -->
 		<div class="sp-card">
 			<div class="sp-view-header">
@@ -9,7 +31,13 @@
 						Exim4 SMTP &amp; Dovecot IMAP/POP3 mail domains with Anti-Virus, Spam Filter, DKIM, and TLS
 					</p>
 				</div>
-				<button type="button" class="sp-btn sp-btn-primary" @click="openAddDomainModal">
+				<button
+					type="button"
+					class="sp-btn sp-btn-primary"
+					:disabled="mailStackNotInstalled"
+					:title="mailStackNotInstalled ? 'Not installed on this server' : 'Add Mail Domain'"
+					@click="openAddDomainModal"
+				>
 					<i class="fa-solid fa-circle-plus" aria-hidden="true"></i>
 					<span>Add Mail Domain</span>
 				</button>
@@ -232,7 +260,7 @@
 						</tr>
 						<tr v-if="filteredMailDomains.length === 0">
 							<td colspan="8" style="text-align: center; padding: 24px; color: var(--sp-text-secondary);">
-								No mail domains match your filter.
+								{{ domainSearch ? 'No mail domains match your filter.' : 'No mail domains configured yet.' }}
 							</td>
 						</tr>
 					</tbody>
@@ -268,6 +296,8 @@
 					<button
 						type="button"
 						class="sp-btn sp-btn-primary"
+						:disabled="mailStackNotInstalled || !state.mailDomains?.length"
+						:title="mailStackNotInstalled ? 'Not installed on this server' : !state.mailDomains?.length ? 'Add a mail domain first' : 'Add Mail Account'"
 						@click="openAddAccountModal(selectedDomain === 'all' ? defaultDomainName : selectedDomain)"
 					>
 						<i class="fa-solid fa-circle-plus" aria-hidden="true"></i>
@@ -522,6 +552,7 @@
 									No email accounts found{{ selectedDomain === 'all' ? '' : ` for ${selectedDomain}` }}.
 								</div>
 								<button
+									v-if="!mailStackNotInstalled && state.mailDomains?.length"
 									type="button"
 									class="sp-btn sp-btn-primary sp-btn-sm"
 									@click="openAddAccountModal(selectedDomain === 'all' ? defaultDomainName : selectedDomain)"
@@ -677,7 +708,7 @@
 									id="sp-acc-aliases"
 									v-model="accountForm.aliasesText"
 									class="sp-textarea sp-textarea-sm"
-									placeholder="sales@siliconpanel.com&#10;info"
+									placeholder="sales@example.com&#10;info"
 								></textarea>
 							</div>
 
@@ -687,7 +718,7 @@
 									id="sp-acc-forward"
 									v-model="accountForm.forwardText"
 									class="sp-textarea sp-textarea-sm"
-									placeholder="ops@siliconempire.io"
+									placeholder="ops@example.com"
 								></textarea>
 								<label class="sp-checkbox-label" style="font-size: 12px; margin-top: 4px;">
 									<input v-model="accountForm.doNotStoreForwarded" type="checkbox" />
@@ -926,7 +957,7 @@
 							v-model="domainForm.catchAll"
 							class="sp-input sp-mono"
 							type="email"
-							placeholder="admin@siliconempire.io"
+							placeholder="postmaster@example.com"
 						/>
 					</div>
 
@@ -1068,9 +1099,21 @@ const domainSort = ref('name');
 const selectedDomainIds = ref([]);
 const domainBulkAction = ref('');
 
+// Mail stack detection on live hosts
+const mailStackNotInstalled = computed(() => {
+	const services = props.state.services || [];
+	const exim = services.find((s) => s.name === 'exim4');
+	const dovecot = services.find((s) => s.name === 'dovecot');
+	return Boolean(
+		props.state.hostCliMode === 'live' &&
+		exim?.status === 'not-installed' &&
+		dovecot?.status === 'not-installed',
+	);
+});
+
 // Selected domain for bottom email list switcher (Block 2)
-const defaultDomainName = computed(() => props.state.mailDomains?.[0]?.domain || 'siliconpanel.com');
-const selectedDomain = ref(defaultDomainName.value);
+const defaultDomainName = computed(() => props.state.mailDomains?.[0]?.domain || '');
+const selectedDomain = ref(defaultDomainName.value || 'all');
 
 watch(
 	() => props.state.mailDomains,
@@ -1233,7 +1276,7 @@ const showPassword = ref(false);
 const showAdvanced = ref(false);
 
 const accountForm = reactive({
-	domain: 'siliconpanel.com',
+	domain: '',
 	localPart: '',
 	password: '',
 	quotaMb: 2048,

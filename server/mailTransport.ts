@@ -1,7 +1,11 @@
 // server/mailTransport.ts
 // SiliconPanel
-// Created by MD MAINUL HASAN on 17/12/2026.
+// Creator: MD MAINUL HASAN
 // Copyright (c) 2026 Silicon Empire Ltd. All rights reserved.
+// Website: https://siliconempire.co.uk/
+// Privacy Policy: https://siliconempire.co.uk/privacy%20policy/
+// Support: https://siliconempire.co.uk/support/
+// License: GPLv3
 //
 // Zero-dependency native IMAP4rev1 / SMTP transport & Roundcube bridge.
 // Powered by Silicon Empire (https://siliconempire.co.uk/) · Zero data collection.
@@ -10,8 +14,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import net from 'node:net';
 import tls from 'node:tls';
+import { isHostCliEnabled } from './systemBridge.ts';
 
-export type WebmailMode = 'roundcube-live' | 'imap-smtp-live' | 'managed-sandbox';
+export type WebmailMode = 'roundcube-live' | 'imap-smtp-live' | 'managed-sandbox' | 'disabled';
 
 export interface WebmailTransportConfig {
 	mode: WebmailMode;
@@ -97,12 +102,14 @@ export function getWebmailConfig(): WebmailTransportConfig {
 	const imapTls = process.env.SILICON_IMAP_TLS ? process.env.SILICON_IMAP_TLS !== 'false' : imapPort === 993;
 	const smtpTls = process.env.SILICON_SMTP_TLS ? process.env.SILICON_SMTP_TLS !== 'false' : smtpPort === 465;
 
-	let mode: WebmailMode = 'managed-sandbox';
-	if (rawMode === 'roundcube-live') {
+	let mode: WebmailMode = isHostCliEnabled() ? 'disabled' : 'managed-sandbox';
+	if (rawMode === 'disabled') {
+		mode = 'disabled';
+	} else if (rawMode === 'roundcube-live') {
 		mode = 'roundcube-live';
 	} else if (rawMode === 'imap-smtp-live') {
 		mode = 'imap-smtp-live';
-	} else if (rawMode === 'managed-sandbox') {
+	} else if (rawMode === 'managed-sandbox' && !isHostCliEnabled()) {
 		mode = 'managed-sandbox';
 	} else if (envRcUrl || hostRoundcubeDetected) {
 		mode = 'roundcube-live';
@@ -141,17 +148,18 @@ export function getWebmailConfig(): WebmailTransportConfig {
 	return base;
 }
 
-export function getWebmailStatus(domain = 'siliconpanel.com'): WebmailStatus {
+export function getWebmailStatus(domain = ''): WebmailStatus {
 	const cfg = getWebmailConfig();
 	const liveImapSmtp =
 		cfg.mode === 'imap-smtp-live' || (cfg.mode === 'roundcube-live' && Boolean(process.env.SILICON_IMAP_HOST || testOverride?.imapHost));
+	const cleanDomain = (domain || '').trim();
 	return {
 		mode: cfg.mode,
 		liveImapSmtp,
 		roundcubeUrl: cfg.roundcubeUrl,
-		imapHost: liveImapSmtp ? cfg.imapHost : `mail.${domain}`,
+		imapHost: liveImapSmtp ? cfg.imapHost : cleanDomain ? `mail.${cleanDomain}` : cfg.imapHost,
 		imapPort: cfg.imapPort,
-		smtpHost: liveImapSmtp ? cfg.smtpHost : `mail.${domain}`,
+		smtpHost: liveImapSmtp ? cfg.smtpHost : cleanDomain ? `mail.${cleanDomain}` : cfg.smtpHost,
 		smtpPort: cfg.smtpPort,
 	};
 }

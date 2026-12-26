@@ -3,6 +3,10 @@
   SiliconPanel
   Created by MD MAINUL HASAN on 17/12/2026.
   Copyright (c) 2026 Silicon Empire Ltd. All rights reserved.
+  Website: https://siliconempire.co.uk/
+  Privacy Policy: https://siliconempire.co.uk/privacy%20policy/
+  Support: https://siliconempire.co.uk/support/
+  License: GPLv3
 -->
 <template>
 	<div class="sp-shell" :class="theme === 'dark' ? 'sp-theme-dark' : 'sp-theme-light'" :data-theme="theme">
@@ -21,14 +25,20 @@
 				</button>
 				<div class="sp-address-pill" title="Active Silicon Panel Node">
 					<i class="fa-solid fa-lock" aria-hidden="true"></i>
-					<span>{{ state.panelUrl }}</span>
+					<span>{{ displayPanelUrl }}</span>
 				</div>
 			</div>
 
 			<div class="sp-topbar-right">
-				<div class="sp-live-badge" aria-label="Node status live">
+				<div
+					class="sp-live-badge"
+					:class="nodeStatusBadge.className"
+					:aria-label="`Node status: ${nodeStatusBadge.label}`"
+					:title="nodeStatusBadge.title"
+					data-testid="node-status-badge"
+				>
 					<span class="sp-live-dot" aria-hidden="true"></span>
-					<span>LIVE NODE</span>
+					<span>{{ nodeStatusBadge.label }}</span>
 				</div>
 				<button
 					type="button"
@@ -557,6 +567,35 @@ const visibleNavItems = computed(() =>
 );
 const kpis = computed(() => computeKpis(state.value));
 
+const displayPanelUrl = computed(() => {
+	if (state.value.panelUrl) return state.value.panelUrl;
+	if (typeof window !== 'undefined' && window.location?.origin) return window.location.origin;
+	return `https://${state.value.host || 'localhost'}:8443`;
+});
+
+const nodeStatusBadge = computed(() => {
+	const mode = state.value.hostCliMode || 'preview';
+	if (mode === 'live' && state.value.hostCliAvailable) {
+		return {
+			label: 'LIVE NODE',
+			className: '',
+			title: `Host CLI bridge verified (${state.value.hostBinDir || '/usr/local/siliconpanel/bin'})`,
+		};
+	}
+	if (mode === 'disconnected') {
+		return {
+			label: 'DISCONNECTED',
+			className: 'sp-badge-disconnected',
+			title: `Host CLI enabled, but binaries were not found in ${state.value.hostBinDir || '/usr/local/siliconpanel/bin'}`,
+		};
+	}
+	return {
+		label: 'PREVIEW MODE',
+		className: 'sp-badge-preview',
+		title: 'Host CLI provisioning is disabled; running with local SQLite state',
+	};
+});
+
 async function loadTwoFactorStatus() {
 	const res = await apiGet2faStatus();
 	if (res.ok) {
@@ -647,6 +686,13 @@ onMounted(async () => {
 	const status = await apiGetAuthStatus();
 	authChecked.value = true;
 	if (status.ok) {
+		state.value = {
+			...state.value,
+			...(status.hostname ? { host: status.hostname } : {}),
+			...(status.panelVersion ? { panelVersion: status.panelVersion } : {}),
+			hostCliMode: status.hostCliMode || 'preview',
+			hostCliAvailable: Boolean(status.hostCliAvailable),
+		};
 		setupRequired.value = Boolean(status.setupRequired);
 		if (status.authenticated && status.user) {
 			isAuthenticated.value = true;
@@ -1075,13 +1121,13 @@ async function handleSaveServiceConfig({ id, config }) {
 	applyResponseState(await apiSaveServiceConfig(id, config), 'Service configuration saved & reloaded');
 }
 async function handleUpdateServerSettings(payload) {
-	applyResponseState(await apiUpdateServerSettings(payload), 'Server configuration saved to SQLite', serverSettingsError);
+	applyResponseState(await apiUpdateServerSettings(payload), 'Server configuration saved', serverSettingsError);
 }
 async function handleServerMaintenance(action) {
 	applyResponseState(await apiRunMaintenance(action), `Server maintenance (${action}) completed`);
 }
 async function handleRebootServer() {
-	applyResponseState(await apiRebootServer(), 'Server restart recorded');
+	applyResponseState(await apiRebootServer(), 'Server restart initiated');
 }
 async function handleAddIp(payload) {
 	applyResponseState(await apiAddIp(payload), `IP ${payload.ip} added`, networkError);
@@ -1095,8 +1141,13 @@ async function handleAddPackage(payload) {
 async function handleDeletePackage(id) {
 	applyResponseState(await apiDeletePackage(id), 'Hosting package removed');
 }
-async function handleApplyUpdates(pkgId) {
-	applyResponseState(await apiApplyUpdates(pkgId), pkgId ? 'Package updated' : 'All system updates applied');
+async function handleApplyUpdates(target) {
+	const pkgId = target && typeof target === 'object' ? target.pkgId : target;
+	const pkg = target && typeof target === 'object' ? target.pkg : null;
+	applyResponseState(
+		await apiApplyUpdates(pkgId, pkg),
+		pkg ? `Package ${pkg} updated` : pkgId ? 'Package updated' : 'All system updates applied',
+	);
 }
 async function handleAckAlert(id) {
 	applyResponseState(await apiAckAlert(id), 'Alert acknowledged');

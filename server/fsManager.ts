@@ -1,7 +1,11 @@
 // server/fsManager.ts
 // SiliconPanel
-// Created by MD MAINUL HASAN on 17/12/2026.
+// Creator: MD MAINUL HASAN
 // Copyright (c) 2026 Silicon Empire Ltd. All rights reserved.
+// Website: https://siliconempire.co.uk/
+// Privacy Policy: https://siliconempire.co.uk/privacy%20policy/
+// Support: https://siliconempire.co.uk/support/
+// License: GPLv3
 
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -15,16 +19,26 @@ import {
 	validateSafeName,
 	validateSafeUsername,
 } from './security.ts';
+import { isDemoModeEnabled, isHostCliEnabled } from './systemBridge.ts';
 
 export const DATA_ROOT = path.resolve(process.cwd(), 'data');
 export const HOMES_ROOT = path.resolve(DATA_ROOT, 'home');
 export const HOME_ROOT = path.resolve(HOMES_ROOT, 'admin');
 export const BACKUPS_ROOT = path.resolve(DATA_ROOT, 'backups');
 
+function getActiveHomesBase(): string {
+	if (isHostCliEnabled()) {
+		const configured = (process.env.SILICON_HOST_HOME_BASE || '').trim();
+		return path.resolve(configured || '/home');
+	}
+	return HOMES_ROOT;
+}
+
 export function getUserHomeRoot(username: string = 'admin'): string {
 	const safeUser = validateSafeUsername(username) || 'admin';
-	const resolved = path.resolve(HOMES_ROOT, safeUser);
-	if (!resolved.startsWith(HOMES_ROOT + path.sep)) {
+	const homesBase = getActiveHomesBase();
+	const resolved = path.resolve(homesBase, safeUser);
+	if (!resolved.startsWith(homesBase + path.sep)) {
 		throw new Error('Invalid user home directory.');
 	}
 	return resolved;
@@ -33,51 +47,60 @@ export function getUserHomeRoot(username: string = 'admin'): string {
 export function ensureUserHomeDirectory(username: string = 'admin'): string {
 	const safeUser = validateSafeUsername(username) || 'admin';
 	const userHome = getUserHomeRoot(safeUser);
-	fs.mkdirSync(userHome, { recursive: true });
 	fs.mkdirSync(BACKUPS_ROOT, { recursive: true });
 
-	const existing = fs.readdirSync(userHome);
-	if (existing.length === 0) {
-		if (safeUser === 'admin') {
-			fs.mkdirSync(path.join(userHome, 'web', 'siliconpanel.com', 'public_html'), { recursive: true });
-			fs.mkdirSync(path.join(userHome, 'web', 'siliconempire.io', 'public_html'), { recursive: true });
-			fs.mkdirSync(path.join(userHome, 'conf', 'web'), { recursive: true });
-			fs.mkdirSync(path.join(userHome, 'mail', 'siliconpanel.com'), { recursive: true });
-			fs.mkdirSync(path.join(userHome, 'tmp'), { recursive: true });
+	// In live host mode, never fabricate fake domain folders inside /home/<user>.
+	if (isHostCliEnabled()) {
+		return userHome;
+	}
 
-			fs.writeFileSync(
-				path.join(userHome, '.bashrc'),
-				'# Silicon Panel shell profile\nexport PATH=$PATH:/usr/local/siliconpanel/bin\n',
-				'utf8',
-			);
-			fs.writeFileSync(
-				path.join(userHome, 'web', 'siliconpanel.com', 'public_html', 'index.html'),
-				'<!doctype html>\n<html lang="en">\n<head><meta charset="utf-8"><title>Silicon Panel Node</title></head>\n<body><h1>SILICON PANEL — Powered by Silicon Empire Ltd</h1></body>\n</html>\n',
-				'utf8',
-			);
-			fs.writeFileSync(
-				path.join(userHome, 'web', 'siliconpanel.com', 'public_html', 'robots.txt'),
-				'User-agent: *\nAllow: /\n',
-				'utf8',
-			);
-			fs.writeFileSync(
-				path.join(userHome, 'conf', 'web', 'siliconpanel.com.nginx.conf'),
-				'server {\n  listen 443 ssl http2;\n  server_name siliconpanel.com www.siliconpanel.com;\n  root /home/admin/web/siliconpanel.com/public_html;\n  index index.php index.html;\n}\n',
-				'utf8',
-			);
-			fs.writeFileSync(
-				path.join(userHome, 'web', 'siliconempire.io', 'public_html', 'index.html'),
-				'<!doctype html>\n<html><head><title>Silicon Empire Ltd</title></head><body><h1>Silicon Empire Ltd</h1></body></html>\n',
-				'utf8',
-			);
-		} else {
-			fs.mkdirSync(path.join(userHome, 'web'), { recursive: true });
-			fs.mkdirSync(path.join(userHome, 'tmp'), { recursive: true });
-			fs.writeFileSync(
-				path.join(userHome, '.bashrc'),
-				`# Silicon Panel isolated tenant profile for ${safeUser}\n`,
-				'utf8',
-			);
+	fs.mkdirSync(userHome, { recursive: true });
+
+	// Only seed sample domain directories when explicitly opted into SILICON_DEMO_MODE=true
+	if (isDemoModeEnabled()) {
+		const existing = fs.readdirSync(userHome);
+		if (existing.length === 0) {
+			if (safeUser === 'admin') {
+				fs.mkdirSync(path.join(userHome, 'web', 'siliconpanel.com', 'public_html'), { recursive: true });
+				fs.mkdirSync(path.join(userHome, 'web', 'siliconempire.io', 'public_html'), { recursive: true });
+				fs.mkdirSync(path.join(userHome, 'conf', 'web'), { recursive: true });
+				fs.mkdirSync(path.join(userHome, 'mail', 'siliconpanel.com'), { recursive: true });
+				fs.mkdirSync(path.join(userHome, 'tmp'), { recursive: true });
+
+				fs.writeFileSync(
+					path.join(userHome, '.bashrc'),
+					'# Silicon Panel shell profile\nexport PATH=$PATH:/usr/local/siliconpanel/bin\n',
+					'utf8',
+				);
+				fs.writeFileSync(
+					path.join(userHome, 'web', 'siliconpanel.com', 'public_html', 'index.html'),
+					'<!doctype html>\n<html lang="en">\n<head><meta charset="utf-8"><title>Silicon Panel Node</title></head>\n<body><h1>SILICON PANEL — Powered by Silicon Empire Ltd</h1></body>\n</html>\n',
+					'utf8',
+				);
+				fs.writeFileSync(
+					path.join(userHome, 'web', 'siliconpanel.com', 'public_html', 'robots.txt'),
+					'User-agent: *\nAllow: /\n',
+					'utf8',
+				);
+				fs.writeFileSync(
+					path.join(userHome, 'conf', 'web', 'siliconpanel.com.nginx.conf'),
+					'server {\n  listen 443 ssl http2;\n  server_name siliconpanel.com www.siliconpanel.com;\n  root /home/admin/web/siliconpanel.com/public_html;\n  index index.php index.html;\n}\n',
+					'utf8',
+				);
+				fs.writeFileSync(
+					path.join(userHome, 'web', 'siliconempire.io', 'public_html', 'index.html'),
+					'<!doctype html>\n<html><head><title>Silicon Empire Ltd</title></head><body><h1>Silicon Empire Ltd</h1></body></html>\n',
+					'utf8',
+				);
+			} else {
+				fs.mkdirSync(path.join(userHome, 'web'), { recursive: true });
+				fs.mkdirSync(path.join(userHome, 'tmp'), { recursive: true });
+				fs.writeFileSync(
+					path.join(userHome, '.bashrc'),
+					`# Silicon Panel isolated tenant profile for ${safeUser}\n`,
+					'utf8',
+				);
+			}
 		}
 	}
 	return userHome;
@@ -181,7 +204,13 @@ export function listRealDirectory(
 	const confined = confinePath(userHome, requestedDir || virtualRoot, safeUser);
 	if (!confined.ok) return confined;
 
-	if (!fs.existsSync(confined.resolved) || !fs.statSync(confined.resolved).isDirectory()) {
+	if (!fs.existsSync(confined.resolved)) {
+		if (confined.resolved === userHome) {
+			return { ok: true, dir: virtualRoot, entries: [] };
+		}
+		return { ok: false, error: 'Directory does not exist.' };
+	}
+	if (!fs.statSync(confined.resolved).isDirectory()) {
 		return { ok: false, error: 'Directory does not exist.' };
 	}
 	const symCheck = assertNoSymlinkEscape(userHome, confined.resolved, { mustExist: true, allowRoot: true });
@@ -376,6 +405,7 @@ export function resolveDownloadableFile(
 
 function collectDirectorySnapshot(dirPath: string, basePath: string): Record<string, string> {
 	const files: Record<string, string> = {};
+	if (!fs.existsSync(dirPath)) return files;
 	const items = fs.readdirSync(dirPath, { withFileTypes: true });
 	for (const item of items) {
 		if (item.isSymbolicLink()) continue;

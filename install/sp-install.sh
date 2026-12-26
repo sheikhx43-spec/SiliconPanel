@@ -257,8 +257,10 @@ install_nodejs_22() {
 	if [[ "$need_node" == "yes" ]]; then
 		log "Installing Node.js 22 LTS..."
 		mkdir -p /etc/apt/keyrings
+		rm -f /etc/apt/sources.list.d/*nodesource* /etc/apt/keyrings/nodesource.gpg
 		curl -fsSL https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key \
-			| gpg --dearmor -o /etc/apt/keyrings/nodesource.gpg
+			| gpg --dearmor --yes -o /etc/apt/keyrings/nodesource.gpg
+		chmod a+r /etc/apt/keyrings/nodesource.gpg
 		echo "deb [signed-by=/etc/apt/keyrings/nodesource.gpg] https://deb.nodesource.com/node_22.x nodistro main" \
 			> /etc/apt/sources.list.d/nodesource.list
 		apt-get update -qq
@@ -297,7 +299,11 @@ deploy_application() {
 	log "Installing Node.js dependencies and compiling Silicon Panel UI..."
 	(
 		cd "$SP_APP_DIR"
-		npm ci --no-audit --no-fund
+		if [[ -f package-lock.json ]]; then
+			npm ci --no-audit --no-fund
+		else
+			npm install --no-audit --no-fund
+		fi
 		npm run build
 		npm prune --omit=dev --no-audit --no-fund
 	)
@@ -309,13 +315,15 @@ deploy_application() {
 	rsync -a --delete "${SP_APP_DIR}/install/" "${SP_ROOT}/install/"
 	chmod 0755 "${SP_ROOT}/bin/"* "${SP_ROOT}/install/"*.sh 2>/dev/null || true
 
-	# Create sp-* symlinks for every v-* script so sp-* and v-* work identically
+	# Create sp-* symlinks for every v-* script (preserving native sp-* scripts such as sp-update-sys)
 	for script in "${SP_ROOT}/bin/"v-*; do
 		[[ -f "$script" ]] || continue
 		local base sp_name
 		base="$(basename "$script")"
 		sp_name="sp-${base#v-}"
-		ln -sf "$base" "${SP_ROOT}/bin/${sp_name}"
+		if [[ ! -f "${SP_ROOT}/bin/${sp_name}" || -L "${SP_ROOT}/bin/${sp_name}" ]]; then
+			ln -sf "$base" "${SP_ROOT}/bin/${sp_name}"
+		fi
 	done
 
 	# Expose sp-health-check and sp-upgrade on /usr/local/sbin
@@ -354,7 +362,7 @@ write_panel_configs_and_sudoers() {
 			webmail_mode="imap-smtp-live"
 			rc_url=""
 		else
-			webmail_mode="managed-sandbox"
+			webmail_mode="disabled"
 			rc_url=""
 		fi
 
@@ -366,6 +374,8 @@ write_panel_configs_and_sudoers() {
 			printf 'SILICON_SESSION_SECRET=%s\n' "$session_secret"
 			printf 'SILICON_COOKIE_SAMESITE=strict\n'
 			printf 'SILICON_ENABLE_HOST_CLI=true\n'
+			printf 'SILICON_DEMO_MODE=false\n'
+			printf 'SILICON_HOST_BIN_DIR=%s/bin\n' "$SP_ROOT"
 			printf 'SILICON_PANEL_BIN=%s/bin\n' "$SP_ROOT"
 			printf 'SILICON_WEBMAIL_MODE=%s\n' "$webmail_mode"
 			if [[ "$INSTALL_MAIL" == "yes" ]]; then

@@ -3,6 +3,10 @@
   SiliconPanel
   Created by MD MAINUL HASAN on 17/12/2026.
   Copyright (c) 2026 Silicon Empire Ltd. All rights reserved.
+  Website: https://siliconempire.co.uk/
+  Privacy Policy: https://siliconempire.co.uk/privacy%20policy/
+  Support: https://siliconempire.co.uk/support/
+  License: GPLv3
 -->
 <template>
 	<div class="sp-overview">
@@ -147,7 +151,12 @@
 				<div class="sp-card">
 					<h2 class="sp-section-kicker">DOMAIN &amp; MAIL TOOLS</h2>
 					<div class="sp-tools-grid">
-						<button type="button" class="sp-tool-tile" @click="$emit('navigate', 'mail')">
+						<button
+							type="button"
+							class="sp-tool-tile"
+							:title="mailStackNotInstalled ? 'Mail services (Exim4 / Dovecot) are not installed on this server' : 'Manage email domains and mailboxes'"
+							@click="$emit('navigate', 'mail')"
+						>
 							<i class="fa-solid fa-at" aria-hidden="true"></i>
 							<span>Email Accounts</span>
 						</button>
@@ -225,7 +234,13 @@
 						</div>
 						<div v-if="isAdmin" class="sp-telemetry-row">
 							<span class="sp-telemetry-label">Active Services</span>
-							<span class="sp-telemetry-val sp-mono">{{ activeServicesCount }} / {{ totalServicesCount }} Running</span>
+							<span class="sp-telemetry-val sp-mono">
+								{{ activeServicesCount }} / {{ installedServicesCount }} Installed
+							</span>
+						</div>
+						<div class="sp-telemetry-row">
+							<span class="sp-telemetry-label">Panel Version</span>
+							<span class="sp-telemetry-val sp-mono">{{ state.panelVersion || 'v1.0.0' }}</span>
 						</div>
 						<div class="sp-telemetry-row">
 							<span class="sp-telemetry-label">Privacy Guarantee</span>
@@ -236,7 +251,7 @@
 
 				<section v-if="isAdmin" class="sp-card" aria-label="Audit Log">
 					<h2 class="sp-section-kicker">AUDIT LOG</h2>
-					<div class="sp-audit-list">
+					<div v-if="state.auditLog && state.auditLog.length" class="sp-audit-list">
 						<div v-for="entry in state.auditLog.slice(0, 4)" :key="entry.id" class="sp-audit-row">
 							<div class="sp-audit-msg" :title="entry.message">
 								<i :class="iconClass(entry.icon)" aria-hidden="true"></i>
@@ -244,6 +259,9 @@
 							</div>
 							<span class="sp-audit-time">{{ entry.time }}</span>
 						</div>
+					</div>
+					<div v-else class="sp-audit-row" style="color: var(--sp-text-muted); font-size: 12.5px;">
+						No administrative events recorded yet.
 					</div>
 				</section>
 			</div>
@@ -271,16 +289,32 @@ const memoryPercent = computed(() => {
 	return Math.min(100, Math.max(1, Math.round((used / total) * 100)));
 });
 
-const totalServicesCount = computed(() => (props.state.services || []).length);
+const installedServicesCount = computed(
+	() => (props.state.services || []).filter((s) => s.status !== 'not-installed').length,
+);
 const activeServicesCount = computed(
 	() => (props.state.services || []).filter((s) => s.status === 'running').length,
 );
 
+const mailStackNotInstalled = computed(() => {
+	const services = props.state.services || [];
+	const exim = services.find((s) => s.name === 'exim4');
+	const dovecot = services.find((s) => s.name === 'dovecot');
+	return Boolean(
+		props.state.hostCliMode === 'live' &&
+		exim?.status === 'not-installed' &&
+		dovecot?.status === 'not-installed',
+	);
+});
+
 const cliModeLabel = computed(() => {
-	const mode = props.state.liveTelemetry?.hostCliMode;
-	if (mode === 'live') return 'Live Host CLI (/usr/local/siliconpanel/bin)';
+	const mode = props.state.hostCliMode || props.state.liveTelemetry?.hostCliMode;
+	if (mode === 'live' && props.state.hostCliAvailable) {
+		return `Live Host CLI (${props.state.hostBinDir || '/usr/local/siliconpanel/bin'})`;
+	}
+	if (mode === 'disconnected') return 'Disconnected (Host CLI Unreachable)';
 	if (mode === 'disabled') return 'CLI Disabled (Local SQLite)';
-	return 'Managed Preview (Local SQLite)';
+	return 'Preview Mode (Local SQLite)';
 });
 
 function iconClass(icon) {
